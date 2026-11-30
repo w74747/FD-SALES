@@ -96,6 +96,19 @@ M = {
     "de_rejected": {"en": "❌ {tag}: recorded as not approved — it will not be sent to logistics.",
                     "ar": "❌ {tag}: سُجّل أن الطلب غير معتمد ولن يُرسل للوجستيك."},
 
+    "de_queued": {"en": "✅ {tag}: order *{no}* approved — it will be included in the next approved-orders summary to logistics ({time}).",
+                  "ar": "✅ {tag}: الطلب رقم *{no}* معتمد — سيُدرج في ملخص الطلبات المعتمدة القادم للوجستيك ({time})."},
+
+    # ---------- ملخص الطلبات المعتمدة للوجستيك ----------
+    "dg_title": {"en": "✅ *Approved orders* — {date}", "ar": "✅ *الطلبات المعتمدة* — {date}"},
+    "dg_count": {"en": "{n} order(s)", "ar": "عدد الطلبات: {n}"},
+    "dg_delivery": {"en": "Delivery:", "ar": "التسليم:"},
+    "dg_approved": {"en": "Approved", "ar": "معتمد"},
+    "dg_updated": {"en": "Approved (updated)", "ar": "معتمد (محدّث)"},
+    "dg_cancelled": {"en": "Cancelled", "ar": "ملغي"},
+    "dg_footer": {"en": "Kindly make sure these orders are included in tomorrow's delivery plan, or according to the delivery schedule for the other regions. 🙏",
+                  "ar": "لطفاً، تأكدوا من إدراج هذه الطلبات ضمن خطة التوصيل غداً، أو حسب جدول توصيل المناطق الأخرى. 🙏"},
+
     # ---------- تنبيهات المندوب / مسؤول النظام ----------
     "al_rejected": {"en": "❌ *Order not approved by finance* — {company}\nRef: FD-{sid}{no}{note}\nPlease follow up with the customer or finance.",
                     "ar": "❌ *طلب لم تعتمده المالية* — {company}\nالمرجع: FD-{sid}{no}{note}\nيرجى التواصل مع العميل أو المالية."},
@@ -116,6 +129,9 @@ M = {
                    "ar": "❓ *استفسار يحتاج ردكم* — {company}\nالموضوع: {category} · المنتج: {product}\nالسؤال ({sender}): {text}{reason}"},
     "al_escalation": {"en": "\nEscalation reason: {reason}", "ar": "\nسبب التحويل: {reason}"},
     "al_autoreply_off": {"en": "auto-reply is off", "ar": "الرد الآلي غير مفعّل"},
+
+    "al_visitor": {"en": "📩 *Visitor needs follow-up* — {name}\nPhone: +{phone}  ({link})\nBusiness: {business}\nMessage: {question}\nWhat's needed: {reason}",
+                   "ar": "📩 *زائر يحتاج متابعة* — {name}\nالرقم: +{phone}  ({link})\nالنشاط: {business}\nرسالته: {question}\nالمطلوب: {reason}"},
 
     # ---------- رسائل البوت في مجموعة العميل ----------
     "cu_confirm_q": {"en": "Just to confirm, do you mean: {summary}?", "ar": "هل تقصدون: {summary}؟"},

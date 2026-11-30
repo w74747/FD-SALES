@@ -257,6 +257,16 @@ def approve_submission(cur, sid: int, number: str, by: str, logistics_target: st
     lines, dispatched = sub["lines"] or [], batch["dispatched_snapshot"] or []
     customer = _customer(cur, sub["customer_id"])
 
+    if oe.logistics_mode(cur) == "digest":
+        # الطلبات المعتمدة تُجمع وتُرسل للوجستيك في ملخص واحد (رقم الطلب + العميل + الحالة) في المواعيد المحددة
+        if _key(lines) == _key(dispatched):
+            cur.execute("UPDATE order_submissions SET logistics_sent_at = NOW() WHERE id = %s;", (sid,))
+        if sub["kind"] == "cancel":
+            return ack("de_cancel_ok_log" if dispatched == [] and logistics_target else "de_cancel_ok")
+        if not logistics_target:
+            return ack("de_no_logistics", no=number)
+        return ack("de_queued", no=number, time=oe.next_digest_label(cur))
+
     actions, sent = [], False
     if _key(lines) != _key(dispatched):
         if logistics_target:
@@ -314,3 +324,57 @@ def list_submissions(cur, scope: str = "open", limit: int = 100) -> list:
         WHERE {where} ORDER BY s.id DESC LIMIT %s;
     """, (max(1, min(limit, 300)),))
     return [dict(r) for r in cur.fetchall()]
+
+
+# ======================= 3) ملخص الطلبات المعتمدة للوجستيك =======================
+
+def digest_items(cur) -> list:
+    """الطلبات المعتمدة التي لم تُبلَّغ للوجستيك بعد: آخر نسخة معتمدة لكل طلبية"""
+    cur.execute("""
+        SELECT DISTINCT ON (s.batch_id) s.id, s.batch_id, s.kind, s.lines, s.erp_order_no, b.erp_order_no AS batch_erp,
+               b.delivery_date, b.dispatched_snapshot, c.company_name, c.brand_name
+        FROM order_submissions s JOIN order_batches b ON b.id = s.batch_id JOIN customer_accounts c ON c.id = s.customer_id
+        WHERE s.status = 'approved' AND s.logistics_sent_at IS NULL
+        ORDER BY s.batch_id, s.id DESC;
+    """)
+    items = []
+    for r in cur.fetchall():
+        lines, known = r["lines"] or [], r["dispatched_snapshot"] or []
+        if _key(lines) == _key(known):
+            state = None  # لا جديد للوجستيك (مثل إلغاء أُبلغ فوراً)
+        elif not lines:
+            state = "cancelled"
+        else:
+            state = "updated" if known else "approved"
+        items.append({**dict(r), "state": state, "order_no": r["erp_order_no"] or r["batch_erp"] or "—"})
+    return sorted(items, key=lambda x: (x["delivery_date"], x["company_name"]))
+
+
+def build_digest(cur, lang: str) -> tuple:
+    """(نص الرسالة، العناصر)؛ النص فارغ إذا لا يوجد ما يُبلَّغ"""
+    items = digest_items(cur)
+    to_send = [i for i in items if i["state"]]
+    if not to_send:
+        return "", items
+    T = lambda key, **kw: i18n.t(key, lang, **kw)
+    rows = []
+    for n, i in enumerate(to_send, 1):
+        name = i["company_name"] + (f" ({i['brand_name']})" if i.get("brand_name") else "")
+        rows.append(f"{n}. *{name}* — {i['order_no']}\n    {T('dg_delivery')} {i18n.fmt_date(i['delivery_date'], lang)} — {T('dg_' + i['state'])}")
+    text = (f"{T('dg_title', date=i18n.fmt_date(oe.now_local().date(), lang))}\n{T('dg_count', n=len(to_send))}\n"
+            "----------------------------------------\n" + "\n".join(rows) +
+            "\n----------------------------------------\n" + T("dg_footer"))
+    return text, items
+
+
+def send_digest(cur, logistics_target: str) -> list:
+    """يبني الملخص، ويسجّل ما أُبلغ للوجستيك (لقطة الطلب) حتى لا يتكرر في الملخص التالي"""
+    if not logistics_target:
+        return []
+    text, items = build_digest(cur, oe.logistics_language(cur))
+    for i in items:
+        cur.execute("UPDATE order_batches SET dispatched_snapshot = %s::jsonb, updated_at = NOW() WHERE id = %s;",
+                    (json.dumps(i["lines"] or []), i["batch_id"]))
+        cur.execute("""UPDATE order_submissions SET logistics_sent_at = NOW()
+                       WHERE batch_id = %s AND status = 'approved' AND logistics_sent_at IS NULL;""", (i["batch_id"],))
+    return [oe._action(logistics_target, text)] if text else []
