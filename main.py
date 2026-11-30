@@ -896,6 +896,7 @@ class InboundWelcomeConfigPayload(BaseModel):
     is_enabled: bool
     greeting_text: str
     greeting_text_en: Optional[str] = None
+    ask_intro: Optional[bool] = None
     smart_replies: Optional[bool] = None
 
 class KeywordsPayload(BaseModel):
@@ -1183,13 +1184,14 @@ def get_inbound_welcome_config():
         with conn.cursor() as cur:
             cur.execute("""SELECT key_name, key_value FROM system_config WHERE key_name IN
                            ('exhibition_auto_reply_enabled', 'exhibition_greeting_text', 'exhibition_smart_replies',
-                            'exhibition_file_name', 'exhibition_greeting_text_en');""")
+                            'exhibition_file_name', 'exhibition_greeting_text_en', 'exhibition_ask_intro');""")
             rows = {r["key_name"]: r["key_value"] for r in cur.fetchall()}
             info = exhibition_file_info()
             return {
                 "is_enabled": rows.get("exhibition_auto_reply_enabled") == "true",
                 "greeting_text": rows.get("exhibition_greeting_text", "أهلاً وسهلاً بك في شركة تنمية الغذاء. يسعدنا تواصلك معنا ونرفق لك كتالوج وقائمة منتجات المخبوزات الصناعية المعتمدة لدينا."),
                 "greeting_text_en": rows.get("exhibition_greeting_text_en", ""),
+                "ask_intro": rows.get("exhibition_ask_intro", "true") != "false",
                 "smart_replies": rows.get("exhibition_smart_replies", "true") != "false",
                 "has_catalog": bool(info),
                 "file_name": (info or {}).get("name", ""),
@@ -1211,6 +1213,10 @@ def save_inbound_welcome_config(payload: InboundWelcomeConfigPayload):
             ('exhibition_greeting_text', %s)
             ON CONFLICT (key_name) DO UPDATE SET key_value = EXCLUDED.key_value;
             """, (str(payload.is_enabled).lower(), payload.greeting_text.strip()))
+            if payload.ask_intro is not None:
+                cur.execute("""INSERT INTO system_config (key_name, key_value) VALUES ('exhibition_ask_intro', %s)
+                               ON CONFLICT (key_name) DO UPDATE SET key_value = EXCLUDED.key_value;""",
+                            ("true" if payload.ask_intro else "false",))
             if payload.greeting_text_en is not None:
                 cur.execute("""INSERT INTO system_config (key_name, key_value) VALUES ('exhibition_greeting_text_en', %s)
                                ON CONFLICT (key_name) DO UPDATE SET key_value = EXCLUDED.key_value;""",
