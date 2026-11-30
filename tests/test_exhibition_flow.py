@@ -192,6 +192,28 @@ with TestClient(m.app) as c:
     V3 = "96877005566@s.whatsapp.net"
     r = wh(c, V3, "Omar", "", "X1", phone="+96877005566", media_base64="AAAA", media_mimetype="audio/ogg")
     check("voice note from new visitor -> greeting + answer", len(to(r, V3)) == 2 and "Potato" in to(r, V3)[1])
+    # أسلوب الرد: الرد الطويل أو الذي يذكر حدود البوت يُعاد صياغته مرة واحدة
+    V9 = "96877200009@s.whatsapp.net"
+    wh(c, V9, "Ali", "Hi", "R0", phone="+96877200009")
+    LONG = ("يا علي، هذا رقم التواصل مع فريق المبيعات في شركة تنمية الغذاء. لم يتم تزويدي برقم هاتف محدد للفريق في المعلومات المتاحة لدي، "
+            "لذلك سأتحقق من الرقم المناسب وسيتواصل معك أحد زملائنا قريباً. هل يمكنك تزويدي باسمك الكامل واسم شركتك ومدينتك ونوع نشاطك؟")
+    SCRIPT["What is your contact number?"] = {"reply": LONG, "needs_human": False, "language": "ar"}
+    n0 = len(CALLS)
+    orig = fake_ai
+    async def rewrite_ai(system, content, tool, **kw):
+        if tool["name"] == "reply_to_visitor" and "Your draft reply was" in content[-1]["text"]:
+            CALLS.append({"tool": "rewrite", "prompt": content[-1]["text"]})
+            return {"reply": "هذا رقم الشركة الرسمي، وبيتواصل معك فريق المبيعات هنا. وش نوع نشاطك؟", "needs_human": False, "language": "ar"}
+        return await orig(system, content, tool, **kw)
+    ai_client.call_tool = rewrite_ai
+    r = wh(c, V9, "Ali", "What is your contact number?", "R1", phone="+96877200009")
+    ai_client.call_tool = orig
+    check("long / 'لم يتم تزويدي' reply is rewritten once and the short version is sent",
+          to(r, V9) == ["هذا رقم الشركة الرسمي، وبيتواصل معك فريق المبيعات هنا. وش نوع نشاطك؟"] and any(x["tool"] == "rewrite" for x in CALLS[n0:]))
+    import visitor_chat
+    check("style rules in the prompt (short, no self-talk, lead questions)",
+          "~30 words" in visitor_chat.VISITOR_SYSTEM and "لم يتم تزويدي" in visitor_chat.VISITOR_SYSTEM and "type of business" in visitor_chat.VISITOR_SYSTEM)
+
     # الترحيب بلغة الزائر
     c.post("/api/exhibition/config", json={"is_enabled": True, "greeting_text": "أهلاً بكم في شركة تنمية الغذاء", "greeting_text_en": "Welcome to Food Development Company", "smart_replies": True})
     check("English greeting text saved", c.get("/api/exhibition/config").json()["greeting_text_en"] == "Welcome to Food Development Company")
