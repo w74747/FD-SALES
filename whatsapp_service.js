@@ -105,6 +105,8 @@ function isInternalStaffName(pushName) {
 }
 
 // معرّفات الرسائل التي أرسلها البوت نفسه، حتى لا تُعامل كرسائل من فريق العمل
+// معرّف واتساب الداخلي (LID) ← رقم الهاتف، لمن عرفنا رقمه من رسالة سابقة
+const lidToPhone = new Map();
 const botSentIds = new Set();
 function rememberBotMessage(sent) {
   if (sent && sent.key && sent.key.id) {
@@ -342,15 +344,29 @@ async function processIncomingMessage(sock, msg) {
         if (isFromMe && botSentIds.has(msg.key.id)) return;
         if (isFromMe && (chatId.includes('@newsletter') || chatId.includes('@broadcast'))) return;
 
-        let rawSender = isFromMe ? ((sock.user && sock.user.id) || '').split(':')[0] : (msg.key.participant || chatId);
-        rawSender = rawSender.split('@')[0];
-        let senderPhone = rawSender.replace(/[^0-9]/g, '');
-
-        if (senderPhone.startsWith('968') && senderPhone.length > 11) {
-          senderPhone = senderPhone.slice(0, 11);
-        } else if (senderPhone.length > 12) {
-          const match968 = senderPhone.match(/968\d{8}/);
-          if (match968) senderPhone = match968[0];
+        // واتساب يخفي أحياناً رقم المرسل ويعطي معرّفاً داخلياً (@lid). الرقم الحقيقي يصل في حقل منفصل
+        // (senderPn في المحادثات الخاصة، participantPn في المجموعات) فنستخدمه بدل المعرّف.
+        const senderJid = isFromMe ? ((sock.user && sock.user.id) || '') : (msg.key.participant || chatId);
+        const pnJid = isFromMe ? '' : (msg.key.participant ? msg.key.participantPn : msg.key.senderPn) || '';
+        const isLid = !isFromMe && senderJid.endsWith('@lid');
+        let senderPhone;
+        let senderIsLid = false;
+        if (isLid && pnJid) {
+          senderPhone = pnJid.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+          lidToPhone.set(senderJid.split('@')[0], senderPhone);
+        } else if (isLid && lidToPhone.has(senderJid.split('@')[0])) {
+          senderPhone = lidToPhone.get(senderJid.split('@')[0]);
+        } else if (isLid) {
+          senderPhone = senderJid.split('@')[0].replace(/[^0-9]/g, '');  // الرقم غير متاح: نُعلِم الخادم أنه معرّف
+          senderIsLid = true;
+        } else {
+          senderPhone = senderJid.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+          if (senderPhone.startsWith('968') && senderPhone.length > 11) {
+            senderPhone = senderPhone.slice(0, 11);
+          } else if (senderPhone.length > 12) {
+            const match968 = senderPhone.match(/968\d{8}/);
+            if (match968) senderPhone = match968[0];
+          }
         }
 
         const senderName = msg.pushName || senderPhone;
@@ -419,6 +435,7 @@ async function processIncomingMessage(sock, msg) {
         const resp = await coreApi.post('/api/whatsapp/webhook', {
           chat_id: chatId,
           sender_phone: `+${senderPhone}`,
+          sender_is_lid: senderIsLid,
           sender_name: senderName,
           message_text: text,
           message_id: originalMsgId,

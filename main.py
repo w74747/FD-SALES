@@ -1022,6 +1022,7 @@ class IncomingWhatsAppMessage(BaseModel):
     # حقول المحرك الذكي: رسائل الفريق، الرد المقتبس، والصور/الملفات
     is_from_me: bool = False
     sender_is_staff_hint: bool = False
+    sender_is_lid: bool = False  # واتساب أخفى الرقم وأعطى معرّفاً داخلياً بدلاً منه
     quoted_message_id: Optional[str] = None
     quoted_text: Optional[str] = None
     media_base64: Optional[str] = None
