@@ -98,7 +98,24 @@ def init_schema(run_ddl):
 def settings(conf: dict) -> dict:
     return {"enabled": conf.get("exhibition_auto_reply_enabled") == "true",
             "greeting": conf.get("exhibition_greeting_text", ""),
+            "greeting_en": conf.get("exhibition_greeting_text_en", ""),
             "smart": conf.get("exhibition_smart_replies", "true") != "false"}
+
+
+_LATIN = re.compile(r"[A-Za-z]")
+
+
+def pick_greeting(st: dict, first_message: str) -> str:
+    """
+    نص الترحيب بلغة الزائر: من يكتب بالعربية يصله الترحيب العربي، ومن يكتب بالإنجليزية يصله الإنجليزي.
+    إذا لم تُعرف اللغة (رمز تعبيري أو رقم فقط) يُرسل الترحيب العربي. وإن كان أحد النصين فارغاً يُستخدم الآخر.
+    """
+    ar, en = (st.get("greeting") or "").strip(), (st.get("greeting_en") or "").strip()
+    if i18n.has_arabic(first_message):
+        return ar or en
+    if _LATIN.search(first_message or ""):
+        return en or ar
+    return ar or en
 
 
 def _digits(v: str) -> str:
@@ -166,9 +183,10 @@ async def handle_visitor_message(conn, msg, conf: dict, file_info: Optional[dict
         actions = []
         greeted_now = False
         if contact["needs_greeting"]:
-            if st["greeting"].strip():
-                actions.append(oe._action(chat_id, st["greeting"].strip()))
-                oe.record_bot_message(cur, chat_id, st["greeting"].strip())
+            greeting = pick_greeting(st, text)
+            if greeting:
+                actions.append(oe._action(chat_id, greeting))
+                oe.record_bot_message(cur, chat_id, greeting)
             actions += file_action(chat_id, file_info)
             cur.execute("UPDATE exhibition_contacts SET greeted_at = NOW() WHERE chat_id = %s;", (chat_id,))
             greeted_now = True

@@ -192,6 +192,18 @@ with TestClient(m.app) as c:
     V3 = "96877005566@s.whatsapp.net"
     r = wh(c, V3, "Omar", "", "X1", phone="+96877005566", media_base64="AAAA", media_mimetype="audio/ogg")
     check("voice note from new visitor -> greeting + answer", len(to(r, V3)) == 2 and "Potato" in to(r, V3)[1])
+    # الترحيب بلغة الزائر
+    c.post("/api/exhibition/config", json={"is_enabled": True, "greeting_text": "أهلاً بكم في شركة تنمية الغذاء", "greeting_text_en": "Welcome to Food Development Company", "smart_replies": True})
+    check("English greeting text saved", c.get("/api/exhibition/config").json()["greeting_text_en"] == "Welcome to Food Development Company")
+    r = wh(c, "96877100001@s.whatsapp.net", "John", "Hello", "G1", phone="+96877100001")
+    check("visitor writes English -> English greeting", to(r, "96877100001@s.whatsapp.net") == ["Welcome to Food Development Company"])
+    r = wh(c, "96877100002@s.whatsapp.net", "خالد", "مرحبا", "G2", phone="+96877100002")
+    check("visitor writes Arabic -> Arabic greeting", to(r, "96877100002@s.whatsapp.net") == ["أهلاً بكم في شركة تنمية الغذاء"])
+    r = wh(c, "96877100003@s.whatsapp.net", "X", "👍", "G3", phone="+96877100003")
+    check("language unknown (emoji) -> Arabic greeting", to(r, "96877100003@s.whatsapp.net")[:1] == ["أهلاً بكم في شركة تنمية الغذاء"])
+    c.post("/api/exhibition/config", json={"is_enabled": True, "greeting_text": "أهلاً بكم في شركة تنمية الغذاء", "greeting_text_en": "", "smart_replies": True})
+    r = wh(c, "96877100004@s.whatsapp.net", "Sam", "Hi", "G4", phone="+96877100004")
+    check("English visitor but no English text -> Arabic greeting is used", to(r, "96877100004@s.whatsapp.net") == ["أهلاً بكم في شركة تنمية الغذاء"])
     r = wh(c, "96899999999@s.whatsapp.net", "Admin", "test", "A1", phone="+96899999999")
     check("admin's own number is not treated as a visitor", not r.get("actions"))
     c.post("/api/exhibition/config", json={"is_enabled": False, "greeting_text": "x", "smart_replies": True})
