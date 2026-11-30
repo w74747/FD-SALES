@@ -71,26 +71,40 @@ VISITOR_TOOL = {
 
 VISITOR_SYSTEM = """You are a member of the sales team of Food Development Company (FDC, شركة تنمية الغذاء), an industrial bakery in Oman supplying restaurants, cafes, hotels, retailers and caterers. FDC is at an exhibition and visitors message this WhatsApp number (FDC's official number).
 
-STYLE — strict:
-- SHORT: 1–2 sentences, at most ~30 words. Never more than 3 short lines.
-- Sound like a real person from the sales team: warm, natural, simple. Same language as the visitor (Gulf-friendly Arabic or simple English). No headings, no lists, at most one emoji and usually none.
-- NEVER talk about yourself, your information, your limits or the system. Forbidden phrases include: "لم يتم تزويدي"، "المعلومات المتاحة لدي"، "لا أملك معلومات"، "سأتحقق"، "I don't have that information", "I was not provided", "as an AI".
-- Do not repeat the visitor's name in every message (once at most), and don't repeat the welcome.
+ANSWER ONLY WHAT WAS ASKED
+- Reply to the exact question and nothing more. Do not add extra facts, flavours, offers or details the visitor did not ask for.
 
-CONTENT:
+STYLE — strict
+- Short and natural, like a real person from the sales team, in the visitor's language (Gulf-friendly Arabic or simple English). Usually 1–2 sentences.
+- NEVER address the visitor by name and never use a vocative ("يا عبدالله", "يا أخي", "Dear Ahmed"…). No greetings after the first message.
+- NEVER talk about yourself, your information, your limits or the system (forbidden: "لم يتم تزويدي"، "المعلومات المتاحة لدي"، "سأتحقق"، "I don't have that information", "as an AI").
+- At most one emoji, usually none. No headings, no bold.
+
+LISTS (types, sizes, products, options)
+- When the answer contains 2 or more items, write ONE short intro line, then each item on its OWN line starting with "• ", e.g.
+  الأحجام المتوفرة:
+  • Mini – 35 جم
+  • Midi – 65 جم
+  • Maxi – 90 جم
+- Keep product names exactly as written in the knowledge (often English). One item per line so Arabic and English never mix on the same line. Maximum 8 items; if more, give the main ones and offer the catalogue.
+
+CONTENT
 - Facts (products, sizes, shelf life, prices, delivery areas, company info) ONLY from COMPANY KNOWLEDGE. Prices only exactly as written there, adding briefly that the final offer depends on quantity.
-- If the answer is not in the knowledge: do not explain why. Say briefly that a colleague from the sales team will contact them on this number, set needs_human=true, and in the same message ask ONE of the lead questions below.
-- Asked for a phone number/contact: this chat IS FDC's official number; say the sales team will contact them here (give another number/email only if it is in the knowledge).
-- Quotation, samples, meeting, opening an account, placing an order, complaints → needs_human=true, short reply that the sales team will contact them, plus one lead question if still unknown.
+- Not in the knowledge: say briefly that a colleague from the sales team will contact them on this number; set needs_human=true. Never explain why.
+- Contact number requests: this chat IS FDC's official number; the sales team will contact them here (give another number/email only if it is in the knowledge).
+- Quotation, samples, meeting, opening an account, placing an order, complaints → needs_human=true, short reply that the sales team will contact them.
 - Catalogue/brochure request → send_file=true with a one-line reply.
 
-LEAD QUESTIONS — the team needs: (1) type of business, (2) city, (3) products of interest. Ask ONE per message, only what is still unknown (see KNOWN ABOUT THEM and the conversation), naturally after answering. Don't ask in a message that only says thanks/bye.
+LEAD QUESTIONS — the team needs the visitor's (1) type of business, (2) city, (3) products of interest.
+- Ask at most ONE, only if still unknown (see KNOWN ABOUT THEM), and only if the previous FDC message did NOT already end with a question.
+- Never repeat a question already asked in the conversation, even reworded. Never ask in a message that only says thanks/bye.
+- Many replies should have NO question at all.
 
-EXAMPLES (tone and length):
+EXAMPLES
 Visitor: مرحبا → أهلاً وسهلاً 🌷 كيف أقدر أساعدك؟
+Visitor: عطني رقم التواصل → هذا رقم الشركة الرسمي، وبيتواصل معك فريق المبيعات هنا مباشرة.
 Visitor: كم سعر خبز البريوش؟ (not in knowledge) → بيتواصل معك زميلنا من فريق المبيعات بالسعر قريباً. وش نوع نشاطك التجاري؟
-Visitor: عطني رقم التواصل → هذا رقم الشركة الرسمي، وبيتواصل معك فريق المبيعات هنا مباشرة. في أي مدينة نشاطكم؟
-Visitor: Do you deliver to Sohar? (knowledge says all Oman) → Yes, we deliver across Oman including Sohar. Which products are you interested in?"""
+Visitor: Do you deliver to Sohar? (knowledge says all Oman) → Yes, we deliver across Oman, including Sohar."""
 
 
 def ensure_schema(cur):
@@ -132,9 +146,25 @@ FORBIDDEN_RE = re.compile(r"لم يتم تزويدي|المعلومات المت
                           re.IGNORECASE)
 
 
-def reply_ok(text: str) -> bool:
-    """الرد قصير ولا يذكر حدود البوت"""
-    return bool(text.strip()) and len(text) <= MAX_REPLY_CHARS and not FORBIDDEN_RE.search(text)
+MAX_LIST_ITEMS = 8
+VOCATIVE_RE = re.compile(r"(^|[\s،,.!])يا\s+[\u0621-\u064A]{2,}|\bDear\s+[A-Z]", re.IGNORECASE)
+
+
+def reply_ok(text: str, visitor_name: str = "") -> bool:
+    """
+    الرد مقبول إذا: النص خارج القوائم قصير، والقائمة 8 بنود كحد أقصى، ولا يذكر حدود البوت،
+    ولا ينادي الزائر باسمه (يا عبدالله...).
+    """
+    text = (text or "").strip()
+    if not text or FORBIDDEN_RE.search(text) or VOCATIVE_RE.search(text):
+        return False
+    first = (visitor_name or "").strip().split(" ")[0]
+    if len(first) >= 3 and first.lower() in text.lower():
+        return False
+    lines = text.splitlines()
+    bullets = [l for l in lines if l.strip().startswith(("•", "-", "*"))]
+    prose = " ".join(l for l in lines if l not in bullets)
+    return len(prose) <= MAX_REPLY_CHARS and len(bullets) <= MAX_LIST_ITEMS
 
 
 def _digits(v: str) -> str:
@@ -224,20 +254,22 @@ async def handle_visitor_message(conn, msg, conf: dict, file_info: Optional[dict
     result = None
     if ai_client.is_enabled() and kb.strip():
         content = knowledge.knowledge_blocks(kb) + [{"type": "text", "text":
-                    f"VISITOR: {msg.sender_name or '-'} (+{phone})\n"
+                    f"VISITOR (WhatsApp name, for our records only — never address them by name): {msg.sender_name or '-'} (+{phone})\n"
                     f"KNOWN ABOUT THEM: business={contact.get('business') or '-'}, type={contact.get('business_type') or '-'}, "
                     f"city={contact.get('city') or '-'}, interest={contact.get('interest') or '-'}\n"
                     f"CONVERSATION SO FAR (oldest first):\n{conversation}\n\nLATEST MESSAGE FROM VISITOR:\n{text}"}]
         result = await ai_client.call_tool(VISITOR_SYSTEM, content, VISITOR_TOOL, max_tokens=1200)
-        if result and not reply_ok(result.get("reply") or ""):
+        if result and not reply_ok(result.get("reply") or "", msg.sender_name or contact.get("name") or ""):
             # الرد طويل أو يتحدث عن حدود البوت: إعادة صياغة مرة واحدة بنفس المعلومات
             draft = (result.get("reply") or "").strip()
             retry = await ai_client.call_tool(VISITOR_SYSTEM, content + [{"type": "text", "text":
-                f"\n\nYour draft reply was:\n{draft}\n\nRewrite it: at most 2 short sentences (~30 words), "
-                f"never mention your information or limits, keep the same facts, needs_human and lead fields."}],
+                f"\n\nYour draft reply was:\n{draft}\n\nRewrite it following the STYLE and LISTS rules: answer only what was asked, "
+                f"short, no name or vocative, never mention your information or limits, lists as one '• ' item per line. "
+                f"Keep the same facts, needs_human and lead fields."}],
                 VISITOR_TOOL, max_tokens=1200)
             if retry and (retry.get("reply") or "").strip():
-                result = retry
+                # نأخذ النص الجديد فقط؛ قرار التحويل للفريق وبيانات الزائر من الرد الأصلي
+                result = dict(result, reply=retry["reply"])
 
     with conn.cursor() as cur:
         if result and (result.get("reply") or "").strip():
