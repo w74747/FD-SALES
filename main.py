@@ -1231,6 +1231,28 @@ def save_inbound_welcome_config(payload: InboundWelcomeConfigPayload):
     finally:
         conn.close()
 
+class LidMapPayload(BaseModel):
+    lid: str
+    phone: str
+
+
+@app.post("/api/internal/lid-map")
+def save_lid_map(payload: LidMapPayload):
+    """من خدمة الواتساب: ربط معرّف واتساب الداخلي برقم الهاتف الحقيقي"""
+    conn = get_db_connection()
+    if not conn:
+        return {"status": "DB_DOWN"}
+    try:
+        with conn.cursor() as cur:
+            filled = visitor_chat.save_lid_mapping(cur, payload.lid, payload.phone)
+        conn.commit()
+        if filled:
+            logger.info(f"[LID] phone filled for {filled} visitor(s)")
+        return {"status": "OK", "filled": filled}
+    finally:
+        conn.close()
+
+
 @app.get("/api/exhibition/contacts")
 def list_exhibition_contacts():
     conn = get_db_connection()

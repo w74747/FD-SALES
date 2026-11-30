@@ -48,6 +48,11 @@ SCHEMA = [
     );""",
     "ALTER TABLE exhibition_contacts ADD COLUMN IF NOT EXISTS summary TEXT DEFAULT '';",
     "ALTER TABLE exhibition_contacts ADD COLUMN IF NOT EXISTS whatsapp_name VARCHAR(150) DEFAULT '';",
+    """CREATE TABLE IF NOT EXISTS wa_lid_map (
+        lid VARCHAR(40) PRIMARY KEY,
+        phone VARCHAR(20) NOT NULL,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    );""",
     # تنظيف: معرّفات واتساب الداخلية التي سُجّلت سابقاً كأرقام هواتف
     "UPDATE exhibition_contacts SET phone = '' WHERE chat_id LIKE '%%@lid' AND phone = split_part(chat_id, '@', 1);",
 ]
@@ -182,6 +187,23 @@ def _digits(v: str) -> str:
     return re.sub(r"[^0-9]", "", v or "")
 
 
+def save_lid_mapping(cur, lid: str, phone: str) -> int:
+    """حفظ ربط المعرّف بالرقم، وإكمال أرقام الزوار المسجلين بهذا المعرّف. يعيد عدد الزوار الذين اكتمل رقمهم"""
+    lid, phone = _digits(lid), _digits(phone)
+    if not lid or not (8 <= len(phone) <= 15):
+        return 0
+    cur.execute("""INSERT INTO wa_lid_map (lid, phone) VALUES (%s, %s)
+                   ON CONFLICT (lid) DO UPDATE SET phone = EXCLUDED.phone, updated_at = NOW();""", (lid, phone))
+    cur.execute("UPDATE exhibition_contacts SET phone = %s WHERE chat_id = %s AND phone = '';", (phone, f"{lid}@lid"))
+    return cur.rowcount
+
+
+def phone_for_lid(cur, lid: str) -> str:
+    cur.execute("SELECT phone FROM wa_lid_map WHERE lid = %s;", (_digits(lid),))
+    row = cur.fetchone()
+    return row["phone"] if row else ""
+
+
 def _upsert_contact(cur, chat_id: str, phone: str, name: str) -> dict:
     cur.execute("""
         INSERT INTO exhibition_contacts (chat_id, phone, name, message_count)
@@ -225,6 +247,8 @@ async def handle_visitor_message(conn, msg, conf: dict, file_info: Optional[dict
     phone = "" if getattr(msg, "sender_is_lid", False) else _digits(msg.sender_phone)
     text = (msg.message_text or "").strip()
     with conn.cursor() as cur:
+        if not phone and getattr(msg, "sender_is_lid", False):
+            phone = phone_for_lid(cur, msg.sender_phone)  # ربط محفوظ من مزامنة جهات الاتصال
         if msg.is_from_me or msg.sender_is_staff_hint:
             # رد يدوي من الفريق: يُحفظ ليتوقف البوت مؤقتاً في هذه المحادثة
             oe.record_message(cur, chat_id, msg.message_id or f"staff-{uuid.uuid4().hex[:12]}", phone, msg.sender_name, True, text)
