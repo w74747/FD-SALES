@@ -132,6 +132,18 @@ SCHEMA = [
     );""",
     "CREATE INDEX IF NOT EXISTS idx_pending_chat ON pending_order_confirmations (chat_id, status, created_at DESC);",
     "ALTER TABLE customer_order_profiles ADD COLUMN IF NOT EXISTS products JSONB DEFAULT '[]'::jsonb;",
+    # رسائل العملاء التي تعذّر فهمها لتعطل Claude: تُعاد معالجتها تلقائياً بدل المحلل القديم (الذي يتجاوز إدخال البيانات)
+    """CREATE TABLE IF NOT EXISTS ai_retry_queue (
+        id SERIAL PRIMARY KEY,
+        customer_id INTEGER NOT NULL REFERENCES customer_accounts(id) ON DELETE CASCADE,
+        payload JSONB NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT DEFAULT '',
+        status VARCHAR(10) NOT NULL DEFAULT 'queued',
+        next_try_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() + INTERVAL '2 minutes',
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    );""",
+    "CREATE INDEX IF NOT EXISTS idx_ai_retry_due ON ai_retry_queue (status, next_try_at);",
     # لغة رسائل البوت: للعميل (auto = نفس لغة رسالته) ولكل عضو في فريق المبيعات
     "ALTER TABLE customer_accounts ADD COLUMN IF NOT EXISTS language VARCHAR(4) DEFAULT 'auto';",
     "ALTER TABLE sales_executives ADD COLUMN IF NOT EXISTS language VARCHAR(2) DEFAULT 'en';",
@@ -368,6 +380,33 @@ def _norm(s: str) -> str:
     return re.sub(r"[^\w؀-ۿ]+", "", s)
 
 
+def _coords(url: Optional[str]) -> str:
+    """إحداثيات الفرع من رابط خرائط Google (تساعد النموذج على ربط اسم الحي بالفرع الأقرب)"""
+    m = re.search(r"(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})", url or "")
+    return f"{float(m.group(1)):.4f},{float(m.group(2)):.4f}" if m else ""
+
+
+def learn_branch_aliases(cur, customer_id: int, lines: list):
+    """
+    تعلّم أسماء الفروع: عندما يُعتمد طلب كتب فيه العميل مكاناً بكلماته (حي/مول/اختصار) وربطناه بفرع مسجل،
+    تُحفظ كلماته كاسم بديل للفرع، فيُفهم مباشرة في المرات القادمة.
+    """
+    cur.execute("SELECT id, branch_name, aliases FROM customer_branches WHERE customer_id = %s;", (customer_id,))
+    rows = {r["branch_name"]: dict(r) for r in cur.fetchall()}
+    alias_map = {b: r.get("aliases") or "" for b, r in rows.items()}
+    for ln in lines or []:
+        said, branch = (ln.get("branch_as_written") or "").strip(), ln.get("branch")
+        if not said or branch not in rows or len(said) > 40 or _norm(said) in ("", _norm(branch)):
+            continue
+        owner = branch_import.match_alias(_norm, said, alias_map)
+        if owner:  # معروف مسبقاً (لهذا الفرع أو لفرع آخر)
+            continue
+        current = branch_import.split_aliases(alias_map[branch])
+        alias_map[branch] = branch_import.join_aliases(current + [said])
+        cur.execute("UPDATE customer_branches SET aliases = %s WHERE id = %s;", (alias_map[branch], rows[branch]["id"]))
+        logger.info(f"[Branches] learned '{said}' -> {branch}")
+
+
 def match_branch(name: str, registered: list, aliases: Optional[dict] = None) -> Optional[str]:
     """
     مطابقة اسم الفرع مع الفروع المسجلة (بدون إنشاء فرع جديد).
@@ -545,7 +584,8 @@ def apply_proposal(cur, customer: dict, profile: dict, proposal: dict, source_me
         branch = canonical_branch(cur, customer["id"], ln.get("branch", ""), registered, profile.get("default_branch", ""),
                                   branch_aliases)
         unit = (ln.get("unit") or alias_unit or profile.get("default_unit") or "Cartons").strip()[:30]
-        norm_lines.append({"branch": branch, "product": product[:200], "quantity": qty, "unit": unit, "sku": sku})
+        norm_lines.append({"branch": branch, "product": product[:200], "quantity": qty, "unit": unit, "sku": sku,
+                           "branch_as_written": (ln.get("branch_as_written") or "").strip()})
 
     if kind == "cancellation" and not norm_lines:
         cur.execute("DELETE FROM order_lines WHERE batch_id = %s;", (batch["id"],))
@@ -569,6 +609,8 @@ def apply_proposal(cur, customer: dict, profile: dict, proposal: dict, source_me
         """, (batch["id"], ln["branch"], ln["product"], ln["quantity"], ln["unit"], source_message_id, ln.get("sku") or None))
 
     price_batch_lines(cur, batch["id"], aliases)
+    if proposal.get("learn_branches"):
+        learn_branch_aliases(cur, customer["id"], norm_lines)
     after = batch_lines(cur, batch["id"])
     if after == before:
         return None
@@ -726,7 +768,8 @@ INTERPRET_TOOL = {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "branch": {"type": "string", "description": "Branch name; prefer the exact registered branch name."},
+                        "branch": {"type": "string", "description": "EXACT registered branch name you mapped the customer's words to (see BRANCH RULES)."},
+                        "branch_as_written": {"type": "string", "description": "The customer's own words for the place (e.g. 'الخوير', 'near Lulu Bausher', 'Seeb'), or empty if not stated."},
                         "product": {"type": "string", "description": "Our product name; use the alias mapping when the customer uses their own names."},
                         "quantity": {"type": "number"},
                         "unit": {"type": "string", "description": "Cartons, Packets, Boxes, Pieces..."},
@@ -763,7 +806,13 @@ How these customers write:
 - Forwarded messages may contain an order date and a different delivery date ('Coming 19.11'): use the delivery date.
 - Arabic and English are mixed. 'كرتون/كراتين/ctn/cartoon/box' are cartons; 'pkt/packets/اكياس' are packets.
 Rules:
-- Branch names: output EXACTLY one of the REGISTERED BRANCHES when the customer means it, translating Arabic/English and fixing spelling (e.g. 'صلالة' -> 'Salalah Branch', 'Kucu sohargate' -> 'KUCU SOHAR GATE'). Only output a new name for a genuinely new branch, and then set needs_confirmation=true.
+- BRANCH RULES — understand places like a local salesperson, not by exact words:
+  * Customers name branches in many ways: the official name, Arabic or English, a city, a NEIGHBOURHOOD/area (e.g. الخوير، العذيبة، الموالح، بوشر، القرم، روي، الحيل), a mall or landmark (City Centre, Lulu, Avenues), a street, or a nickname. Use your knowledge of Oman's geography and each branch's city, area, alternate names and location to work out which REGISTERED BRANCH they mean.
+  * Always output the EXACT registered branch name in "branch", and the customer's own words in "branch_as_written".
+  * If exactly one registered branch fits (e.g. the only branch in Muscat when they say a Muscat neighbourhood), use it confidently — do NOT ask.
+  * Ask only when it is genuinely unclear: two or more registered branches could fit, or the place is far from every registered branch. Then set ambiguity=interpretation and in clarification_question name the candidate registered branches so the customer can simply pick one.
+  * Only output a name that is not registered for a genuinely new branch (then needs_confirmation=true).
+- clarification_question: ONE short question in the customer's language only (never two languages in one message).
 - Never invent quantities. If the quantity is missing, it is not an order (or ask).
 - If you had to guess the product, branch, unit or date, set needs_confirmation=true, ambiguity=interpretation and ask the customer one short question in their language.
 - Staff messages and our earlier bot messages are context only; you are classifying the LATEST CUSTOMER message.
@@ -773,12 +822,15 @@ Rules:
 
 def build_interpretation_request(customer: dict, profile: dict, branches: list, habitual: list, upcoming: list,
                                  context_rows: list, pending: Optional[dict], msg,
-                                 branch_aliases: Optional[dict] = None) -> tuple:
+                                 branch_aliases: Optional[dict] = None, branch_details: Optional[dict] = None) -> tuple:
     now = now_local()
     # الأسماء البديلة تُعرض بجانب اسم الفرع حتى يعيد Claude الاسم الرسمي مباشرة
-    branch_txt = ", ".join(
-        b + (f" (also written: {', '.join(branch_import.split_aliases((branch_aliases or {}).get(b)))})"
-             if (branch_aliases or {}).get(b) else "")
+    details = branch_details or {}
+    branch_txt = "".join(
+        f"\n  - {b}"
+        + (f" | city/area: {details[b]['city']}" if details.get(b, {}).get("city") else "")
+        + (f" | also written: {', '.join(branch_import.split_aliases((branch_aliases or {}).get(b)))}" if (branch_aliases or {}).get(b) else "")
+        + (f" | location: {details[b]['location']}" if details.get(b, {}).get("location") else "")
         for b in branches)
     forced = (customer.get("language") or "auto")
     forced_lang_note = (f"\nLANGUAGE: always write clarification_question for this customer in "
@@ -915,6 +967,98 @@ def get_setting(cur, key: str, default: str = "") -> str:
     return (row["key_value"] if row and row["key_value"] is not None else default).strip()
 
 
+AI_RETRY_MAX = 8  # ~ 2, 4, 8 ... دقائق، حتى ساعات قليلة
+
+
+def queue_ai_retry(cur, customer: dict, payload: dict, error: str) -> list:
+    """حفظ رسالة العميل لإعادة المعالجة، وتنبيه مسؤول النظام (مرة كل 30 دقيقة لكل عميل)"""
+    cur.execute("SELECT 1 FROM ai_retry_queue WHERE payload->>'message_id' = %s AND status = 'queued';",
+                (payload.get("message_id") or "",))
+    if cur.fetchone():
+        return []
+    cur.execute("""SELECT 1 FROM ai_retry_queue WHERE customer_id = %s AND created_at > NOW() - INTERVAL '30 minutes';""",
+                (customer["id"],))
+    recently_alerted = bool(cur.fetchone())
+    cur.execute("INSERT INTO ai_retry_queue (customer_id, payload, last_error) VALUES (%s, %s, %s);",
+                (customer["id"], Json(payload), (error or "")[:400]))
+    phone = re.sub(r"[^0-9]", "", get_setting(cur, "admin_alert_phone"))
+    if recently_alerted or not phone:
+        return []
+    lang = admin_language(cur)
+    text = (f"⚠️ *Order assistant temporarily unavailable* — {customer['company_name']}\n"
+            f"A message could not be read by the AI and will be retried automatically.\n"
+            f"Message: {(payload.get('message_text') or '[file/voice]')[:200]}\nError: {(error or '-')[:200]}"
+            if lang == "en" else
+            f"⚠️ *مساعد الطلبات متوقف مؤقتاً* — {customer['company_name']}\n"
+            f"تعذّر قراءة رسالة بالذكاء الاصطناعي وستُعاد المحاولة تلقائياً.\n"
+            f"الرسالة: {(payload.get('message_text') or '[ملف/صوت]')[:200]}\nالخطأ: {(error or '-')[:200]}")
+    return [_action(phone, text)]
+
+
+def due_ai_retries(cur, limit: int = 10) -> list:
+    cur.execute("""SELECT q.*, c.company_name FROM ai_retry_queue q JOIN customer_accounts c ON c.id = q.customer_id
+                   WHERE q.status = 'queued' AND q.next_try_at <= NOW() ORDER BY q.id LIMIT %s;""", (limit,))
+    return [dict(r) for r in cur.fetchall()]
+
+
+def finish_ai_retry(cur, row: dict, ok: bool, error: str = "") -> list:
+    """بعد محاولة إعادة: نجاح ← تم، فشل ← موعد لاحق، وبعد آخر محاولة ← تنبيه للمعالجة اليدوية"""
+    if ok:
+        cur.execute("UPDATE ai_retry_queue SET status = 'done', attempts = attempts + 1 WHERE id = %s;", (row["id"],))
+        return []
+    attempts = row["attempts"] + 1
+    if attempts < AI_RETRY_MAX:
+        cur.execute("""UPDATE ai_retry_queue SET attempts = %s, last_error = %s,
+                       next_try_at = NOW() + (%s || ' minutes')::interval WHERE id = %s;""",
+                    (attempts, (error or "")[:400], str(2 ** min(attempts + 1, 7)), row["id"]))
+        return []
+    cur.execute("UPDATE ai_retry_queue SET status = 'failed', attempts = %s, last_error = %s WHERE id = %s;",
+                (attempts, (error or "")[:400], row["id"]))
+    phone = re.sub(r"[^0-9]", "", get_setting(cur, "admin_alert_phone"))
+    if not phone:
+        return []
+    msg = (row["payload"].get("message_text") or "[file/voice]")[:300]
+    return [_action(phone, (f"❗ *Please handle manually* — {row['company_name']}\nThe AI could not read this message after several tries:\n{msg}"
+                            if admin_language(cur) == "en" else
+                            f"❗ *يرجى المعالجة يدوياً* — {row['company_name']}\nلم يتمكن الذكاء الاصطناعي من قراءة هذه الرسالة بعد عدة محاولات:\n{msg}"))]
+
+
+def logistics_mode(cur) -> str:
+    """digest = ملخص مجمّع للطلبات المعتمدة في مواعيد محددة (الافتراضي)، immediate = كل طلب معتمد فوراً بتفاصيله"""
+    return "immediate" if get_setting(cur, "logistics_mode") == "immediate" else "digest"
+
+
+def digest_times(cur) -> list:
+    raw = get_setting(cur, "logistics_digest_times", "16:00")
+    out = []
+    for t in re.split(r"[,\s،]+", raw or ""):
+        m = re.fullmatch(r"(\d{1,2}):(\d{2})", t.strip())
+        if m and int(m.group(1)) < 24 and int(m.group(2)) < 60:
+            out.append(f"{int(m.group(1)):02d}:{m.group(2)}")
+    return sorted(set(out))
+
+
+def next_digest_label(cur) -> str:
+    times = digest_times(cur)
+    now = now_local().strftime("%H:%M")
+    upcoming = [t for t in times if t > now]
+    return (upcoming or times or ["—"])[0]
+
+
+def digest_due(cur) -> bool:
+    """هل حان موعد ملخص اللوجستيك الآن؟ (مرة واحدة لكل موعد في اليوم)"""
+    now = now_local()
+    slot = now.strftime("%H:%M")
+    if slot not in digest_times(cur):
+        return False
+    key = now.strftime("%Y-%m-%d ") + slot
+    if get_setting(cur, "logistics_digest_last") == key:
+        return False
+    cur.execute("""INSERT INTO system_config (key_name, key_value) VALUES ('logistics_digest_last', %s)
+                   ON CONFLICT (key_name) DO UPDATE SET key_value = EXCLUDED.key_value;""", (key,))
+    return True
+
+
 def data_entry_language(cur) -> str:
     return i18n.norm(get_setting(cur, "data_entry_language"))
 
@@ -1004,6 +1148,7 @@ def resolve_pending(cur, pending: dict, approve: bool, resolved_by: str, custome
     if not approve:
         return []
     proposal = pending["proposal"]
+    proposal = dict(proposal, learn_branches=True)  # أكّده العميل أو المندوب: نتعلّم أسماء الأماكن التي كتبها
     change = apply_proposal(cur, customer, profile, proposal, pending.get("source_message_id") or f"pending-{pending['id']}")
     actions = _dispatch_change(cur, customer, change, logistics_target)
     if announce_in_group:
@@ -1143,17 +1288,20 @@ async def handle_customer_message(conn, customer: dict, msg, logistics_target: s
             conn.commit()
             return {"status": "SMART_STORED", "actions": []}
 
-        cur.execute("SELECT branch_name, aliases FROM customer_branches WHERE customer_id = %s ORDER BY id;", (customer["id"],))
+        cur.execute("""SELECT branch_name, aliases, city, location_url FROM customer_branches
+                       WHERE customer_id = %s ORDER BY id;""", (customer["id"],))
         branch_rows = cur.fetchall()
         branches = [r["branch_name"] for r in branch_rows]
         branch_aliases = {r["branch_name"]: r.get("aliases") or "" for r in branch_rows}
+        branch_details = {r["branch_name"]: {"city": (r.get("city") or "").strip(),
+                                             "location": _coords(r.get("location_url"))} for r in branch_rows}
         habitual = get_habitual_products(cur, customer["id"])
         upcoming = get_upcoming_batches(cur, customer["id"])
         context_rows = get_context(cur, chat_id, message_id)
     conn.commit()  # لا نُبقي معاملة مفتوحة أثناء انتظار النموذج
 
     content, use_vision = build_interpretation_request(customer, profile, branches, habitual, upcoming,
-                                                       context_rows, pending, msg, branch_aliases)
+                                                       context_rows, pending, msg, branch_aliases, branch_details)
     result = await ai_client.call_tool(SYSTEM_PROMPT, content, INTERPRET_TOOL, use_vision=use_vision)
     if result is not None and customer.get("language") in i18n.LANGS:
         result["customer_language"] = customer["language"]  # لغة العميل المحددة في ملفه تتقدّم على المكتشفة
@@ -1199,6 +1347,7 @@ async def handle_customer_message(conn, customer: dict, msg, logistics_target: s
                     confident = False
                     logger.info(f"[Orders] Unregistered branch(es) {[l.get('branch') for l in unknown]} -> confirmation")
             if confident:
+                proposal["learn_branches"] = float(result.get("confidence") or 0) >= 0.9
                 if pending:  # تصحيح من العميل يُغني عن السؤال السابق
                     cur.execute("UPDATE pending_order_confirmations SET status = 'superseded', resolved_at = NOW() WHERE id = %s;",
                                 (pending["id"],))

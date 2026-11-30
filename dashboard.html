@@ -635,6 +635,18 @@
                         <textarea id="order-keywords-input" rows="2" class="w-full p-2 border rounded-lg text-xs leading-relaxed font-mono" placeholder="box, boxes, كرتون, كراتين, طلب, طلبية, potato, buns..."></textarea>
                     </div>
 
+                    <!-- فحص الاتصال بالذكاء الاصطناعي: عند تعطله تُحفظ رسائل العملاء وتُعاد معالجتها تلقائياً -->
+                    <div class="p-3.5 bg-gray-50 border border-purple-200 rounded-xl space-y-2">
+                        <div class="flex justify-between items-center gap-2">
+                            <div>
+                                <div class="font-bold text-xs text-[#3A056A]">الذكاء الاصطناعي (فهم الطلبات والردود):</div>
+                                <div class="text-[10px] text-gray-500">إذا تعطل مؤقتاً لا تضيع الطلبات: تُحفظ وتُعاد معالجتها تلقائياً ويصلك تنبيه.</div>
+                            </div>
+                            <button onclick="testAI()" class="px-3.5 py-1.5 bg-[#3A056A] text-white font-bold rounded-lg text-xs flex-shrink-0">اختبار الاتصال</button>
+                        </div>
+                        <div id="ai-test-result" class="text-[11px] font-mono hidden" dir="ltr"></div>
+                    </div>
+
                     <!-- موظف إدخال البيانات: يستلم الطلب أولاً، يردّ برقم الطلب وبعد اعتماد المالية يُرسل للوجستيك -->
                     <div class="p-3.5 bg-gray-50 border border-purple-200 rounded-xl space-y-2">
                         <div class="flex justify-between items-center gap-2">
@@ -655,6 +667,25 @@
                             <input id="data-entry-input" type="text" dir="ltr" placeholder="96890000000 أو 120363...@g.us" class="flex-1 min-w-0 p-2 border rounded-lg text-xs font-mono">
                             <select id="data-entry-language" class="w-28 p-2 border rounded-lg text-xs bg-white" title="لغة رسائل البوت"><option value="en">English</option><option value="ar">العربية</option></select>
                         </div>
+                    </div>
+
+                    <!-- ملخص الطلبات المعتمدة للوجستيك -->
+                    <div class="p-3.5 bg-gray-50 border border-purple-200 rounded-xl space-y-2">
+                        <div class="font-bold text-xs text-[#3A056A]">إرسال الطلبات المعتمدة للوجستيك:</div>
+                        <div class="text-[10px] text-gray-500">«ملخص مجمّع»: تُجمع الطلبات المعتمدة وتُرسل في رسالة واحدة (العميل، رقم الطلب، التسليم، الحالة) في المواعيد المحددة. «فوري»: كل طلب معتمد بتفاصيله لحظة اعتماده. إلغاء طلب وصل اللوجستيك يُبلَّغ فوراً دائماً.</div>
+                        <div class="flex gap-2 items-center">
+                            <select id="digest-mode" class="p-2 border rounded-lg text-xs bg-white"><option value="digest">ملخص مجمّع</option><option value="immediate">فوري</option></select>
+                            <input id="digest-times" dir="ltr" placeholder="12:00, 16:00" class="flex-1 min-w-0 p-2 border rounded-lg text-xs font-mono" title="مواعيد الإرسال بتوقيت مسقط">
+                            <button onclick="saveDigestSettings()" class="px-3 py-1.5 bg-[#3A056A] text-white font-bold rounded-lg text-xs">حفظ</button>
+                        </div>
+                        <div class="flex justify-between items-center gap-2">
+                            <div id="digest-status" class="text-[11px] text-gray-600"></div>
+                            <div class="flex gap-1.5 flex-shrink-0">
+                                <button onclick="previewDigest()" class="px-3 py-1.5 bg-purple-100 text-[#3A056A] font-bold rounded-lg text-xs">معاينة</button>
+                                <button onclick="sendDigestNow()" class="px-3 py-1.5 bg-emerald-700 text-white font-bold rounded-lg text-xs">إرسال الآن</button>
+                            </div>
+                        </div>
+                        <pre id="digest-preview" class="hidden whitespace-pre-wrap text-[11px] bg-white border rounded-lg p-2" dir="auto"></pre>
                     </div>
 
                     <!-- مجموعة اللوجستيك: الوجهة التي تُرسل إليها أوامر التوريد المعتمدة وتنبيهات الإلغاء -->
@@ -740,8 +771,8 @@
                         <div class="flex items-center gap-2">
                             <span class="text-xl">🤝</span>
                             <div>
-                                <h3 class="font-bold text-sm brand-primary-text">نظام الرد الترحيبي التلقائي للعملاء الجدد (Auto-Welcome & Catalog Bot)</h3>
-                                <div class="text-[11px] text-gray-500">الترحيب الفوري التلقائي بأي عميل يتواصل لأول مرة مع إرفاق الكتالوج PDF آلياً</div>
+                                <h3 class="font-bold text-sm brand-primary-text">الرد الآلي للمحادثات الخاصة (وضع المعرض)</h3>
+                                <div class="text-[11px] text-gray-500">أول رسالة من أي رقم جديد: نص الترحيب + الملف المرفق. بعدها يرد البوت على الأسئلة بأسلوب طبيعي من «قاعدة المعرفة» فقط، وما لا يعرفه يُحوَّل لك فوراً برقم الزائر. إذا رددت أنت يدوياً في محادثة يتوقف البوت فيها 30 دقيقة.</div>
                             </div>
                         </div>
                         <div class="flex items-center gap-3">
@@ -757,21 +788,44 @@
                         <div>
                             <label class="block font-bold mb-1">نص الرسالة الترحيبية التلقائية للعملاء الجدد:</label>
                             <textarea id="exhibition-greeting-input" rows="3" class="w-full p-2.5 border rounded-lg leading-relaxed" placeholder="أهلاً وسهلاً بك في شركة تنمية الغذاء..."></textarea>
-                            <div class="flex justify-end mt-1.5">
+                            <div class="flex justify-between items-center mt-1.5 gap-2">
+                                <label class="flex items-center gap-1.5 font-bold text-[#3A056A]"><input type="checkbox" id="exhibition-smart-toggle" onchange="saveExhibitionSettings()" class="accent-[#3A056A]"> ردود ذكية على الأسئلة من قاعدة المعرفة</label>
                                 <button onclick="saveExhibitionSettings(true)" class="px-3 py-1.5 brand-primary-bg text-white font-bold rounded-lg text-xs">حفظ نص الترحيب</button>
                             </div>
+                            <div id="exhibition-ai-warning" class="hidden mt-1.5 text-[11px] text-red-600 font-bold">⚠️ الذكاء الاصطناعي غير مفعّل (ANTHROPIC_API_KEY) — سيُرسل الترحيب والملف فقط، وتُحوَّل الأسئلة لك.</div>
                         </div>
 
                         <div class="p-3 bg-purple-50/70 border border-purple-200 rounded-xl flex flex-col justify-between">
                             <div>
-                                <div class="font-bold text-xs text-[#3A056A]">ملف كتالوج المنتجات المعتمد للرد الآلي (PDF):</div>
+                                <div class="font-bold text-xs text-[#3A056A]">الملف المرفق مع الترحيب (PDF أو صورة JPG/PNG):</div>
                                 <div class="text-[11px] text-gray-600 mt-1" id="catalog-file-status">جاري فحص الملف...</div>
                             </div>
                             <div class="mt-2 flex items-center gap-2">
-                                <input type="file" id="catalog-upload-file" accept="application/pdf" class="text-xs file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#3A056A] file:text-white">
+                                <input type="file" id="catalog-upload-file" accept="application/pdf,image/jpeg,image/png" class="text-xs file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#3A056A] file:text-white">
                                 <button onclick="uploadCatalogFile()" class="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-lg text-xs whitespace-nowrap">رفع واعتماد</button>
                             </div>
                         </div>
+                    </div>
+                </div>
+
+                <div class="bg-white p-5 rounded-xl border brand-border shadow-xs space-y-3 no-print">
+                    <div class="flex justify-between items-center border-b pb-3">
+                        <div>
+                            <h3 class="font-bold text-sm brand-primary-text">👥 زوار المعرض (عملاء محتملون)</h3>
+                            <div class="text-[11px] text-gray-500">كل من راسل البوت في المحادثات الخاصة، مع ما عرفه البوت عنهم. «يحتاج متابعة» = سؤال لم تغطه قاعدة المعرفة أو طلب عرض سعر/عينات.</div>
+                        </div>
+                        <div class="flex gap-1.5">
+                            <button onclick="loadExhibitionContacts()" class="px-3 py-1.5 bg-purple-100 text-[#3A056A] font-bold rounded-lg text-xs">تحديث</button>
+                            <a href="/api/exhibition/contacts.xlsx" class="px-3 py-1.5 bg-emerald-700 text-white font-bold rounded-lg text-xs">تصدير Excel</a>
+                        </div>
+                    </div>
+                    <div class="overflow-x-auto max-h-96">
+                        <table class="w-full text-xs text-right">
+                            <thead class="bg-gray-50 text-gray-600 sticky top-0"><tr>
+                                <th class="p-2">الاسم</th><th class="p-2">الرقم</th><th class="p-2">النشاط / المدينة</th><th class="p-2">الاهتمام</th>
+                                <th class="p-2">آخر سؤال مفتوح</th><th class="p-2">الرسائل</th><th class="p-2">آخر تواصل</th></tr></thead>
+                            <tbody id="exhibition-contacts-body"><tr><td colspan="7" class="p-3 text-gray-400">لا يوجد زوار بعد</td></tr></tbody>
+                        </table>
                     </div>
                 </div>
 
@@ -2254,7 +2308,56 @@
             loadSmartOrders();
         };
 
+        window.testAI = async function() {
+            const box = document.getElementById('ai-test-result');
+            box.classList.remove('hidden');
+            box.className = 'text-[11px] font-mono text-gray-500';
+            box.textContent = 'Testing...';
+            try {
+                const d = await (await fetch('/api/system/ai-test')).json();
+                const ok = d.text_ok && d.vision_ok;
+                box.className = 'text-[11px] font-mono ' + (ok ? 'text-green-700' : 'text-red-600');
+                box.textContent = (ok ? '✓ OK' : '✗ PROBLEM') + ' | text ' + d.text_model + ': ' + (d.text_ok ? 'ok' : d.text_error) +
+                    ' | vision ' + d.vision_model + ': ' + (d.vision_ok ? 'ok' : d.vision_error) +
+                    ' | retry queue: ' + (d.queued || 0) + ' waiting, ' + (d.failed || 0) + ' failed';
+            } catch (e) { box.textContent = 'تعذر الاختبار'; }
+        };
+
+        window.loadDigest = async function() {
+            try {
+                const d = await (await fetch('/api/orders/logistics-digest')).json();
+                document.getElementById('digest-mode').value = d.mode || 'digest';
+                document.getElementById('digest-times').value = d.times || '';
+                document.getElementById('digest-status').textContent = d.mode === 'immediate' ? 'كل طلب معتمد يُرسل فوراً'
+                    : ('بانتظار الملخص: ' + (d.pending || 0) + ' طلب · الموعد القادم ' + (d.next || '—'));
+                return d;
+            } catch (e) { return {}; }
+        };
+        window.saveDigestSettings = async function() {
+            const res = await fetch('/api/orders/logistics-digest/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mode: document.getElementById('digest-mode').value, times: document.getElementById('digest-times').value }) });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) return alert(d.detail || 'تعذر الحفظ');
+            await loadDigest();
+            alert('تم الحفظ ✓');
+        };
+        window.previewDigest = async function() {
+            const d = await loadDigest();
+            const pre = document.getElementById('digest-preview');
+            pre.classList.remove('hidden');
+            pre.textContent = d.preview || 'لا توجد طلبات معتمدة جديدة للإرسال.';
+        };
+        window.sendDigestNow = async function() {
+            if (!confirm('إرسال ملخص الطلبات المعتمدة للوجستيك الآن؟')) return;
+            const res = await fetch('/api/orders/logistics-digest/send', { method: 'POST' });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) return alert(d.detail || 'تعذر الإرسال');
+            alert(d.status === 'SENT' ? 'تم الإرسال ✓' : 'لا توجد طلبات معتمدة جديدة');
+            loadDigest();
+        };
+
         window.loadOrderRouting = async function() {
+            loadDigest();
             try {
                 const d = await (await fetch('/api/system/order-routing')).json();
                 const el = document.getElementById('data-entry-input');
@@ -2390,11 +2493,16 @@
                     statusText.className = data.is_enabled ? "text-xs font-bold text-emerald-700" : "text-xs font-bold text-gray-500";
                 }
                 if (greetingInput && data.greeting_text) greetingInput.value = data.greeting_text;
+                const smart = document.getElementById('exhibition-smart-toggle');
+                if (smart) smart.checked = data.smart_replies !== false;
+                const warn = document.getElementById('exhibition-ai-warning');
+                if (warn) warn.classList.toggle('hidden', data.ai_enabled !== false);
                 if (catalogStatus) {
                     catalogStatus.innerHTML = data.has_catalog 
-                        ? '<span class="text-emerald-700 font-bold">✓ الكتالوج مرفوع وجاهز للإرسال التلقائي</span>' 
-                        : '<span class="text-amber-700 font-bold">⚠️ لم يتم رفع ملف كتالوج PDF حتى الآن</span>';
+                        ? '<span class="text-emerald-700 font-bold">✓ مرفوع وجاهز: ' + escHtml(data.file_name || '') + '</span>' 
+                        : '<span class="text-amber-700 font-bold">⚠️ لم يُرفع ملف بعد</span>';
                 }
+                loadExhibitionContacts();
             } catch (e) {}
         };
 
@@ -2411,7 +2519,7 @@
             const res = await fetch('/api/exhibition/config', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ is_enabled, greeting_text })
+                body: JSON.stringify({ is_enabled, greeting_text, smart_replies: document.getElementById('exhibition-smart-toggle').checked })
             });
 
             if (res.ok && showNotice) {
@@ -2421,7 +2529,7 @@
 
         window.uploadCatalogFile = async function() {
             const fileInput = document.getElementById('catalog-upload-file');
-            if (!fileInput.files || fileInput.files.length === 0) return alert("يرجى اختيار ملف PDF أولاً");
+            if (!fileInput.files || fileInput.files.length === 0) return alert("يرجى اختيار ملف PDF أو صورة أولاً");
             const formData = new FormData();
             formData.append('file', fileInput.files[0]);
 
@@ -2431,11 +2539,29 @@
             });
 
             if (res.ok) {
-                alert("تم رفع واعتماد ملف الكتالوج بنجاح ✓");
+                alert("تم رفع الملف ✓ سيُرسل مع رسالة الترحيب");
                 loadExhibitionConfig();
             } else {
-                alert("فشل رفع الملف، يرجى التأكد من اختيار ملف PDF");
+                const d = await res.json().catch(() => ({}));
+                alert(d.detail || "فشل رفع الملف، يرجى اختيار PDF أو صورة JPG/PNG");
             }
+        };
+
+        window.loadExhibitionContacts = async function() {
+            const body = document.getElementById('exhibition-contacts-body');
+            if (!body) return;
+            try {
+                const rows = await (await fetch('/api/exhibition/contacts')).json();
+                if (!Array.isArray(rows) || !rows.length) { body.innerHTML = '<tr><td colspan="7" class="p-3 text-gray-400">لا يوجد زوار بعد</td></tr>'; return; }
+                body.innerHTML = rows.map(r => '<tr class="border-t ' + (r.needs_follow_up ? 'bg-amber-50' : '') + '">' +
+                    '<td class="p-2 font-bold">' + escHtml(r.name || '-') + (r.needs_follow_up ? ' <span class="text-amber-700 text-[10px]">● يحتاج متابعة</span>' : '') + '</td>' +
+                    '<td class="p-2 font-mono" dir="ltr">' + (r.phone ? '<a class="text-[#3A056A] underline" target="_blank" href="https://wa.me/' + escHtml(r.phone) + '">+' + escHtml(r.phone) + '</a>' : '-') + '</td>' +
+                    '<td class="p-2">' + escHtml([r.business, r.business_type, r.city].filter(Boolean).join(' · ') || '-') + '</td>' +
+                    '<td class="p-2">' + escHtml(r.interest || '-') + '</td>' +
+                    '<td class="p-2 text-gray-600">' + escHtml(r.needs_follow_up ? (r.last_question || '') : '') + '</td>' +
+                    '<td class="p-2 text-center">' + (r.message_count || 0) + '</td>' +
+                    '<td class="p-2 text-gray-500" dir="ltr">' + escHtml((r.last_seen || '').replace('T', ' ').slice(0, 16)) + '</td></tr>').join('');
+            } catch (e) {}
         };
 
         // ---------------- دوال الإرسال الجماعي الآمن ----------------

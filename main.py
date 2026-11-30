@@ -38,6 +38,7 @@ import db_pool
 import ai_client
 import order_engine
 import order_approval
+import visitor_chat
 import i18n
 import knowledge
 import catalog
@@ -81,6 +82,27 @@ def run_isolated_ddl(sql_statement: str):
         conn.close()
 
 MAX_CATALOG_BYTES = 15 * 1024 * 1024
+
+
+def exhibition_file_info() -> Optional[dict]:
+    """الملف المرفق مع رسالة الترحيب (كتالوج PDF أو صورة): يُستعاد من القاعدة إن مُسح القرص"""
+    restore_catalog_from_db()
+    if not os.path.exists(CATALOG_FILE_PATH):
+        return None
+    conn = get_db_connection()
+    name, mime = "FDC_Catalogue.pdf", "application/pdf"
+    if conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT file_name, mime_type FROM stored_files WHERE file_key = 'catalog_pdf';")
+                row = cur.fetchone()
+                if row:
+                    name, mime = row["file_name"] or name, row["mime_type"] or mime
+        except Exception:
+            pass
+        finally:
+            conn.close()
+    return {"path": CATALOG_FILE_PATH, "name": name, "mime": mime}
 
 
 def restore_catalog_from_db():
@@ -767,6 +789,7 @@ def init_database():
     knowledge.init_schema(run_isolated_ddl)
     catalog.init_schema(run_isolated_ddl)
     reports.init_schema(run_isolated_ddl)
+    visitor_chat.init_schema(run_isolated_ddl)
     run_isolated_ddl("""
         CREATE TABLE IF NOT EXISTS stored_files (
             file_key VARCHAR(100) PRIMARY KEY,
@@ -870,6 +893,7 @@ class LogisticsGroupPayload(BaseModel):
 class InboundWelcomeConfigPayload(BaseModel):
     is_enabled: bool
     greeting_text: str
+    smart_replies: Optional[bool] = None
 
 class KeywordsPayload(BaseModel):
     keywords: str
@@ -1154,12 +1178,18 @@ def get_inbound_welcome_config():
         return {"is_enabled": False, "greeting_text": "", "has_catalog": False}
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT key_name, key_value FROM system_config WHERE key_name IN ('exhibition_auto_reply_enabled', 'exhibition_greeting_text');")
+            cur.execute("""SELECT key_name, key_value FROM system_config WHERE key_name IN
+                           ('exhibition_auto_reply_enabled', 'exhibition_greeting_text', 'exhibition_smart_replies',
+                            'exhibition_file_name');""")
             rows = {r["key_name"]: r["key_value"] for r in cur.fetchall()}
+            info = exhibition_file_info()
             return {
                 "is_enabled": rows.get("exhibition_auto_reply_enabled") == "true",
                 "greeting_text": rows.get("exhibition_greeting_text", "أهلاً وسهلاً بك في شركة تنمية الغذاء. يسعدنا تواصلك معنا ونرفق لك كتالوج وقائمة منتجات المخبوزات الصناعية المعتمدة لدينا."),
-                "has_catalog": os.path.exists(CATALOG_FILE_PATH)
+                "smart_replies": rows.get("exhibition_smart_replies", "true") != "false",
+                "has_catalog": bool(info),
+                "file_name": (info or {}).get("name", ""),
+                "ai_enabled": ai_client.is_enabled(),
             }
     finally:
         conn.close()
@@ -1177,20 +1207,55 @@ def save_inbound_welcome_config(payload: InboundWelcomeConfigPayload):
             ('exhibition_greeting_text', %s)
             ON CONFLICT (key_name) DO UPDATE SET key_value = EXCLUDED.key_value;
             """, (str(payload.is_enabled).lower(), payload.greeting_text.strip()))
+            if payload.smart_replies is not None:
+                cur.execute("""INSERT INTO system_config (key_name, key_value) VALUES ('exhibition_smart_replies', %s)
+                               ON CONFLICT (key_name) DO UPDATE SET key_value = EXCLUDED.key_value;""",
+                            ("true" if payload.smart_replies else "false",))
             conn.commit()
             return {"status": "SUCCESS"}
     finally:
         conn.close()
 
+@app.get("/api/exhibition/contacts")
+def list_exhibition_contacts():
+    conn = get_db_connection()
+    if not conn:
+        return []
+    try:
+        with conn.cursor() as cur:
+            return visitor_chat.list_contacts(cur)
+    finally:
+        conn.close()
+
+
+@app.get("/api/exhibition/contacts.xlsx")
+def export_exhibition_contacts():
+    conn = get_db_connection()
+    if not conn:
+        raise HTTPException(status_code=500, detail="Database unreachable")
+    try:
+        with conn.cursor() as cur:
+            data = visitor_chat.contacts_xlsx(visitor_chat.list_contacts(cur, 5000))
+    finally:
+        conn.close()
+    return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="FDC_exhibition_leads.xlsx"'})
+
+
 @app.post("/api/exhibition/upload-catalog")
 async def upload_catalog_file(file: UploadFile = File(...)):
-    if not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="يرجى رفع ملف بصيغة PDF حصراً")
     content = await file.read()
     if len(content) > MAX_CATALOG_BYTES:
-        raise HTTPException(status_code=400, detail="حجم الكتالوج يتجاوز 15 ميجابايت")
-    if not content.startswith(b"%PDF"):
-        raise HTTPException(status_code=400, detail="الملف ليس PDF صالحاً")
+        raise HTTPException(status_code=400, detail="حجم الملف يتجاوز 15 ميجابايت")
+    # PDF أو صورة (JPG/PNG): يُتحقق من محتوى الملف نفسه وليس الامتداد فقط
+    if content.startswith(b"%PDF"):
+        mime = "application/pdf"
+    elif content.startswith(b"\xff\xd8\xff"):
+        mime = "image/jpeg"
+    elif content.startswith(b"\x89PNG"):
+        mime = "image/png"
+    else:
+        raise HTTPException(status_code=400, detail="يرجى رفع ملف PDF أو صورة JPG/PNG")
     # الحفظ في قاعدة البيانات أولاً (دائم)، ثم نسخة على القرص للإرسال السريع
     conn = get_db_connection()
     if not conn:
@@ -1199,10 +1264,10 @@ async def upload_catalog_file(file: UploadFile = File(...)):
         with conn.cursor() as cur:
             cur.execute("""
                 INSERT INTO stored_files (file_key, file_name, mime_type, content, updated_at)
-                VALUES ('catalog_pdf', %s, 'application/pdf', %s, NOW())
-                ON CONFLICT (file_key) DO UPDATE SET file_name = EXCLUDED.file_name,
+                VALUES ('catalog_pdf', %s, %s, %s, NOW())
+                ON CONFLICT (file_key) DO UPDATE SET file_name = EXCLUDED.file_name, mime_type = EXCLUDED.mime_type,
                     content = EXCLUDED.content, updated_at = NOW();
-            """, (file.filename, psycopg2.Binary(content)))
+            """, (os.path.basename(file.filename or "FDC_Catalogue.pdf")[:200], mime, psycopg2.Binary(content)))
         conn.commit()
     finally:
         conn.close()
@@ -1579,6 +1644,65 @@ def save_order_routing(payload: OrderRoutingPayload):
         return {"status": "SUCCESS", "data_entry_target": target}
     finally:
         conn.close()
+
+
+class DigestSettingsPayload(BaseModel):
+    mode: str = "digest"
+    times: str = "16:00"
+
+
+@app.get("/api/orders/logistics-digest")
+def get_logistics_digest():
+    """معاينة ملخص الطلبات المعتمدة القادم + الإعدادات"""
+    conn = get_db_connection()
+    if not conn:
+        return {}
+    try:
+        with conn.cursor() as cur:
+            text, items = order_approval.build_digest(cur, order_engine.logistics_language(cur))
+            return {"mode": order_engine.logistics_mode(cur), "times": ", ".join(order_engine.digest_times(cur)),
+                    "next": order_engine.next_digest_label(cur), "pending": len([i for i in items if i["state"]]),
+                    "preview": text}
+    finally:
+        conn.close()
+
+
+@app.post("/api/orders/logistics-digest/settings")
+def save_logistics_digest_settings(payload: DigestSettingsPayload):
+    mode = "immediate" if payload.mode == "immediate" else "digest"
+    conn = get_db_connection()
+    if not conn:
+        raise HTTPException(status_code=500, detail="Database unreachable")
+    try:
+        with conn.cursor() as cur:
+            for k, v in (("logistics_mode", mode), ("logistics_digest_times", payload.times.strip())):
+                cur.execute("""INSERT INTO system_config (key_name, key_value) VALUES (%s, %s)
+                               ON CONFLICT (key_name) DO UPDATE SET key_value = EXCLUDED.key_value;""", (k, v))
+            times = order_engine.digest_times(cur)
+            if mode == "digest" and not times:
+                raise HTTPException(status_code=400, detail="أدخل موعداً واحداً على الأقل بصيغة 16:00")
+        conn.commit()
+        return {"status": "SUCCESS", "mode": mode, "times": ", ".join(times)}
+    finally:
+        conn.close()
+
+
+@app.post("/api/orders/logistics-digest/send")
+async def send_logistics_digest_now():
+    conn = get_db_connection()
+    if not conn:
+        raise HTTPException(status_code=500, detail="Database unreachable")
+    try:
+        with conn.cursor() as cur:
+            target = _current_logistics_target(cur)
+            if not target:
+                raise HTTPException(status_code=400, detail="حدد وجهة اللوجستيك أولاً")
+            actions = order_approval.send_digest(cur, target)
+        conn.commit()
+    finally:
+        conn.close()
+    await dispatch_actions(actions)
+    return {"status": "SENT" if actions else "NOTHING_TO_SEND"}
 
 
 @app.get("/api/orders/submissions")
@@ -2172,6 +2296,66 @@ async def run_scheduled_reports():
         conn.close()
 
 
+async def retry_failed_ai_messages():
+    """إعادة معالجة رسائل العملاء التي تعذّر فهمها أثناء تعطل Claude"""
+    conn = get_db_connection()
+    if not conn:
+        return
+    try:
+        with conn.cursor() as cur:
+            rows = order_engine.due_ai_retries(cur)
+            if not rows:
+                return
+            conf_rows = {}
+            cur.execute("SELECT key_name, key_value FROM system_config;")
+            conf_rows = {r["key_name"]: r["key_value"] for r in cur.fetchall()}
+            logistics_group = resolve_logistics_target(cur, conf_rows)
+        conn.commit()
+        for row in rows:
+            actions = []
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("""SELECT id, company_name, brand_name, phone, assigned_rep_id, language
+                                   FROM customer_accounts WHERE id = %s;""", (row["customer_id"],))
+                    customer = cur.fetchone()
+                conn.commit()
+                if not customer:
+                    continue
+                result = await order_engine.handle_customer_message(conn, dict(customer), IncomingWhatsAppMessage(**row["payload"]),
+                                                                    logistics_group)
+                ok = not result.get("fallback")
+                with conn.cursor() as cur:
+                    actions = (result.get("actions") or []) if ok else []
+                    actions += order_engine.finish_ai_retry(cur, row, ok, "" if ok else ai_client.LAST_ERROR["message"])
+                conn.commit()
+                logger.info(f"AI retry #{row['id']} ({row['company_name']}): {'OK' if ok else 'still failing'}")
+            except Exception as e:
+                conn.rollback()
+                logger.error(f"AI retry #{row['id']} error: {e}")
+                with conn.cursor() as cur:
+                    actions = order_engine.finish_ai_retry(cur, row, False, str(e))
+                conn.commit()
+            await dispatch_actions(actions)
+    finally:
+        conn.close()
+
+
+@app.get("/api/system/ai-test")
+async def ai_self_test():
+    """زر «اختبار الاتصال بالذكاء الاصطناعي» في الإعدادات"""
+    res = await ai_client.self_test()
+    conn = get_db_connection()
+    if conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("""SELECT COUNT(*) FILTER (WHERE status = 'queued') AS queued,
+                                      COUNT(*) FILTER (WHERE status = 'failed') AS failed FROM ai_retry_queue;""")
+                res.update(dict(cur.fetchone()))
+        finally:
+            conn.close()
+    return res
+
+
 async def order_scheduler_loop():
     """كل دقيقة: إرسال تذكيرات الطلب المستحقة وإنهاء طلبات التأكيد القديمة"""
     await asyncio.sleep(20)
@@ -2183,10 +2367,15 @@ async def order_scheduler_loop():
                     with conn.cursor() as cur:
                         order_engine.expire_old_pending(cur)
                         actions = order_engine.due_reminders(cur)
+                        # ملخص الطلبات المعتمدة للوجستيك في المواعيد المحددة
+                        if order_engine.data_entry_target(cur) and order_engine.logistics_mode(cur) == "digest" \
+                                and order_engine.digest_due(cur):
+                            actions += order_approval.send_digest(cur, _current_logistics_target(cur))
                     conn.commit()
                 finally:
                     conn.close()
                 await dispatch_actions(actions)
+                await retry_failed_ai_messages()
             await run_scheduled_reports()
         except asyncio.CancelledError:
             raise
@@ -2241,6 +2430,17 @@ async def handle_whatsapp_webhook(msg: IncomingWhatsAppMessage):
                 conn.commit()
                 return order_approval.handle_data_entry_message(conn, msg, logistics_group)
 
+            # ---------- وضع المعرض: الرد على المحادثات الخاصة (ترحيب + ملف + ردود ذكية من قاعدة المعرفة) ----------
+            if auto_welcome_enabled and not chat_id.endswith("@g.us") and msg.event_type == "NORMAL":
+                internal_numbers = {re.sub(r"[^0-9]", "", conf.get(k) or "")[-8:]
+                                    for k in ("admin_alert_phone", "logistics_group_id", "data_entry_target")} - {""}
+                known_staff = bool(is_staff) or "FDC" in (msg.sender_name or "").upper()
+                # ردود الفريق اليدوية من رقم البوت نفسه (is_from_me) تُمرَّر دائماً ليتوقف الرد الآلي في المحادثة
+                if msg.is_from_me or (not known_staff and clean_phone[-8:] not in internal_numbers):
+                    conn.commit()
+                    file_info = exhibition_file_info()
+                    return await visitor_chat.handle_visitor_message(conn, msg, conf, file_info)
+
             pure_group_num = re.sub(r'[^0-9]', '', chat_id)
             customer = None
 
@@ -2255,7 +2455,9 @@ async def handle_whatsapp_webhook(msg: IncomingWhatsAppMessage):
                 customer = cur.fetchone()
 
             # ---------- المحرك الذكي لفهم الطلبات (Claude) ----------
-            if customer and ai_client.is_enabled() and chat_id.endswith("@g.us"):
+            # مجموعات العملاء تمر دائماً بالمحرك الذكي (ومنه لإدخال البيانات). عند تعطل Claude تُحفظ الرسالة
+            # لإعادة المحاولة ويُنبَّه مسؤول النظام، ولا يُستخدم المحلل القديم الذي يرسل للوجستيك مباشرة.
+            if customer and chat_id.endswith("@g.us") and msg.event_type in ("NORMAL", "MESSAGE_EDITED", "MESSAGE_DELETED"):
                 conn.commit()
                 if sender_is_staff:
                     return order_engine.handle_staff_message(conn, dict(customer), msg, logistics_group)
@@ -2272,7 +2474,11 @@ async def handle_whatsapp_webhook(msg: IncomingWhatsAppMessage):
                     except Exception:
                         conn.rollback()
                     return result
-                logger.warning("Smart order engine unavailable, falling back to legacy parser.")
+                logger.warning("Smart order engine unavailable -> queued for retry.")
+                with conn.cursor() as q_cur:
+                    actions = order_engine.queue_ai_retry(q_cur, dict(customer), msg.dict(), ai_client.LAST_ERROR["message"])
+                conn.commit()
+                return {"status": "SMART_QUEUED_FOR_RETRY", "actions": actions}
 
             if sender_is_staff:
                 logger.info(f"Ignored message from internal sales representative: {msg.sender_name} ({clean_phone})")

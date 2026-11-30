@@ -47,9 +47,10 @@ Plus product catalogue, customer pricing, and management reports.
 - Git-ignored runtime dirs: `auth_info/`, `uploads/`.
 
 ## Tests
-- Tests live in `test_*.py` at the repo root; run with `python -m pytest -q`.
-  Currently: `test_branch_import.py` only. The "199/199 tests" reported in the
-  claude.ai sessions were never committed.
+- `test_branch_import.py` (repo root): DB-free, run with `python -m pytest -q`.
+- `tests/`: integration suites that boot the app against a local Postgres with Claude and
+  WhatsApp faked (see `tests/README.md`): stability, smart orders, catalog, reports,
+  data entry, exhibition/digest flow, legacy security checks.
 - pytest is not in requirements.txt (dev-only); install it in the venv.
 - Local dev on this Windows ARM64 machine: `.venv` (git-ignored via .git/info/exclude).
   `psycopg2-binary` has no win-arm64 wheel, so modules importing psycopg2 (`main.py`,

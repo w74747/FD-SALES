@@ -163,9 +163,20 @@ function extractQuoted(mMsg) {
 // تنفيذ الرسائل التي يطلبها المحرك (سؤال العميل، تنبيه المندوب، أمر التوريد للوجستيك)
 async function runActions(sock, actions) {
   for (const a of actions || []) {
-    if (!a || !a.to || !a.text) continue;
+    if (!a || !a.to || (!a.text && !a.file_path)) continue;
     try {
-      const sent = await sock.sendMessage(toJid(a.to), { text: a.text });
+      let sent;
+      if (a.file_path) {
+        // ملف مرفق (كتالوج PDF أو صورة) مع رسالة الترحيب
+        if (!fs.existsSync(a.file_path)) continue;
+        const buf = fs.readFileSync(a.file_path);
+        const mime = a.mimetype || 'application/pdf';
+        sent = mime.startsWith('image/')
+          ? await sock.sendMessage(toJid(a.to), { image: buf, mimetype: mime, caption: a.caption || undefined })
+          : await sock.sendMessage(toJid(a.to), { document: buf, mimetype: mime, fileName: a.file_name || 'FDC_Catalogue.pdf', caption: a.caption || undefined });
+      } else {
+        sent = await sock.sendMessage(toJid(a.to), { text: a.text });
+      }
       rememberBotMessage(sent);
     } catch (e) {
       console.error('[Operations WA] Action send failed:', e.message);
@@ -327,7 +338,8 @@ async function processIncomingMessage(sock, msg) {
         const chatId = msg.key.remoteJid;
         const isFromMe = Boolean(msg.key.fromMe);
         // رسائلنا من رقم الشركة: نهتم فقط بالمكتوبة يدوياً في المجموعات (سياق)، لا برسائل البوت نفسه
-        if (isFromMe && (!chatId.endsWith('@g.us') || botSentIds.has(msg.key.id))) return;
+        // رسائل البوت نفسه تُتجاهل. الردود اليدوية من الفريق في المحادثات الخاصة تُمرَّر حتى يتوقف الرد الآلي مؤقتاً
+        if (isFromMe && botSentIds.has(msg.key.id)) return;
 
         let rawSender = isFromMe ? ((sock.user && sock.user.id) || '').split(':')[0] : (msg.key.participant || chatId);
         rawSender = rawSender.split('@')[0];
@@ -394,7 +406,9 @@ async function processIncomingMessage(sock, msg) {
         if (mMsg?.stickerMessage || mMsg?.reactionMessage) return;
 
         // الصور والملفات (جداول الطلبات) تُقرأ فقط من العملاء داخل المجموعات
-        const media = (!isStaff && chatId.endsWith('@g.us') && !isEdited) ? await extractOrderMedia(sock, msg, mMsg) : null;
+        // الملفات تُقرأ من العملاء في المجموعات، والرسائل الصوتية أيضاً في المحادثات الخاصة (زوار المعرض)
+        const media = (!isStaff && !isEdited && (chatId.endsWith('@g.us') || mMsg?.audioMessage))
+          ? await extractOrderMedia(sock, msg, mMsg) : null;
         const quoted = extractQuoted(mMsg);
 
         if (!text.trim() && !locationUrl && !media) return;
