@@ -781,8 +781,11 @@
 
                     <div class="grid grid-cols-2 gap-4 text-xs">
                         <div>
-                            <label class="block font-bold mb-1">نص الرسالة الترحيبية التلقائية للعملاء الجدد:</label>
+                            <label class="block font-bold mb-1">نص الترحيب بالعربية (لمن يكتب بالعربية):</label>
                             <textarea id="exhibition-greeting-input" rows="3" class="w-full p-2.5 border rounded-lg leading-relaxed" placeholder="أهلاً وسهلاً بك في شركة تنمية الغذاء..."></textarea>
+                            <label class="block font-bold mb-1 mt-2">نص الترحيب بالإنجليزية (لمن يكتب بالإنجليزية):</label>
+                            <textarea id="exhibition-greeting-input-en" rows="3" dir="ltr" class="w-full p-2.5 border rounded-lg leading-relaxed" placeholder="Welcome to Food Development Company..."></textarea>
+                            <div class="text-[10px] text-gray-500 mt-1">يُرسل الترحيب بلغة أول رسالة من الزائر. إذا تركت أحد النصين فارغاً يُرسل الآخر. ردود البوت على الأسئلة بعد ذلك تكون دائماً بلغة الزائر.</div>
                             <div class="flex justify-between items-center mt-1.5 gap-2">
                                 <label class="flex items-center gap-1.5 font-bold text-[#3A056A]"><input type="checkbox" id="exhibition-smart-toggle" onchange="saveExhibitionSettings()" class="accent-[#3A056A]"> ردود ذكية على الأسئلة من قاعدة المعرفة</label>
                                 <button onclick="saveExhibitionSettings(true)" class="px-3 py-1.5 brand-primary-bg text-white font-bold rounded-lg text-xs">حفظ نص الترحيب</button>
@@ -1444,6 +1447,19 @@
             checkWhatsAppLiveStatus();
         };
 
+        // متابعة حالة الربط تلقائياً: كل 3 ثوانٍ والنافذة مفتوحة (رمز QR يتجدد ويُكتشف الربط فوراً)،
+        // وكل 30 ثانية في الخلفية لتحديث مؤشر الشريط العلوي. لا حاجة لتحديث الصفحة يدوياً.
+        let waLastPoll = 0;
+        setInterval(() => {
+            if (!document.getElementById('auth-overlay')?.classList.contains('hidden')) return;
+            const modalOpen = !document.getElementById('whatsapp-modal')?.classList.contains('hidden');
+            const now = Date.now();
+            if (modalOpen || now - waLastPoll > 30000) {
+                waLastPoll = now;
+                checkWhatsAppLiveStatus();
+            }
+        }, 3000);
+
         window.checkWhatsAppLiveStatus = async function() {
             try {
                 const res = await fetch('/api/whatsapp/status?t=' + new Date().getTime());
@@ -1458,11 +1474,17 @@
                 const qrImg = document.getElementById('wa-qr-image');
                 const disBtn = document.getElementById('wa-disconnect-btn');
 
+                const wasConnected = window.appState.whatsappConnectedBefore;
+                window.appState.whatsappConnectedBefore = !!data.connected;
                 if (data.connected) {
+                    // تم الربط والنافذة مفتوحة: رسالة نجاح ثم إغلاق تلقائي
+                    if (wasConnected === false && !document.getElementById('whatsapp-modal')?.classList.contains('hidden')) {
+                        setTimeout(() => closeModal('whatsapp-modal'), 2500);
+                    }
                     if (btn) btn.className = "flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold transition border bg-emerald-50 text-emerald-800 border-emerald-300 cursor-pointer";
                     if (dot) dot.className = "w-2.5 h-2.5 rounded-full bg-emerald-500";
                     if (text) text.innerText = 'واتساب: متصل (' + (data.phone || 'نشط') + ')';
-                    if (modalStatusText) modalStatusText.innerHTML = `<span class="text-emerald-700">✓ الحساب متصل حالياً برقم: <strong>${data.phone}</strong></span>`;
+                    if (modalStatusText) modalStatusText.innerHTML = `<span class="text-emerald-700">✓ تم الربط — الحساب متصل برقم: <strong>${data.phone}</strong></span>`;
                     if (qrContainer) qrContainer.classList.add('hidden');
                     if (disBtn) disBtn.classList.remove('hidden');
                 } else {
@@ -2517,6 +2539,8 @@
                     statusText.className = data.is_enabled ? "text-xs font-bold text-emerald-700" : "text-xs font-bold text-gray-500";
                 }
                 if (greetingInput && data.greeting_text) greetingInput.value = data.greeting_text;
+                const greetingEn = document.getElementById('exhibition-greeting-input-en');
+                if (greetingEn) greetingEn.value = data.greeting_text_en || '';
                 const smart = document.getElementById('exhibition-smart-toggle');
                 if (smart) smart.checked = data.smart_replies !== false;
                 const warn = document.getElementById('exhibition-ai-warning');
@@ -2543,7 +2567,8 @@
             const res = await fetch('/api/exhibition/config', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ is_enabled, greeting_text, smart_replies: document.getElementById('exhibition-smart-toggle').checked })
+                body: JSON.stringify({ is_enabled, greeting_text, smart_replies: document.getElementById('exhibition-smart-toggle').checked,
+                                       greeting_text_en: document.getElementById('exhibition-greeting-input-en').value.trim() })
             });
 
             if (res.ok && showNotice) {
