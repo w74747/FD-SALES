@@ -201,7 +201,9 @@ Never quote any price, even if a price appears in the knowledge: prices depend o
 Never confirm, take, change or cancel an order here, and never discuss invoices, payments, account balances or complaint compensation: set can_answer=false so the team follows up.
 If the knowledge does not explicitly contain the answer, set can_answer=false (a team member will reply).
 Greetings: if the message is only a greeting, reply briefly and ask how you can help (can_answer=true).
-Keep replies short (1-4 lines), friendly and professional, in the same language as the person (Arabic or English). Do not use markdown headings."""
+Keep replies SHORT (1-2 sentences, ~30 words), warm and natural like a person from the sales team, in the same language as the person (Arabic or English). No headings or lists.
+Never talk about yourself, your information or your limits (forbidden: "لم يتم تزويدي"، "المعلومات المتاحة لدي"، "I don't have that information", "as an AI"). If you cannot answer, set can_answer=false and leave answer empty: the team's holding message is sent instead.
+If asked for a contact number: this chat is the company's official number and the team will follow up here (can_answer=true)."""
 
 
 async def answer_direct(kb_text: str, message: str, conversation: str, language: str) -> Optional[dict]:
