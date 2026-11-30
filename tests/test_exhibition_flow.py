@@ -148,12 +148,15 @@ with TestClient(m.app) as c:
     check("config: enabled, smart replies on, file name kept", cfg["is_enabled"] and cfg["smart_replies"] and cfg["file_name"] == "FDC Expo 2026.pdf")
     V = "96877001122@s.whatsapp.net"
     r = wh(c, V, "Ahmed", "Hi", "V1", phone="+96877001122")
-    check("first message 'Hi' -> greeting text + attached file, no AI call",
-          to(r, V) == ["Welcome to FDC at the exhibition! Our catalogue is attached."] and files_to(r, V)
+    check("first message 'Hi' -> greeting text + attached file + intro question (English), no AI call",
+          to(r, V) == ["Welcome to FDC at the exhibition! Our catalogue is attached.", "Could you kindly share your name and your company's name? 🌷"]
+          and files_to(r, V)
+          and [x.get("text") or "FILE" for x in r["actions"] if x["to"] == V] == ["Welcome to FDC at the exhibition! Our catalogue is attached.", "FILE", "Could you kindly share your name and your company's name? 🌷"]
           and files_to(r, V)[0]["file_name"] == "FDC Expo 2026.pdf" and files_to(r, V)[0]["mimetype"] == "application/pdf")
     n_calls = len(CALLS)
     SCRIPT["How much is the brioche bun pack?"] = {"reply": "The Brioche Bun 6pcs is 1.900 OMR per pack 😊 Final pricing depends on quantity. What kind of business are you with?",
-                                                   "needs_human": False, "language": "en", "lead": {"business_type": "cafe"}}
+                                                   "needs_human": False, "language": "en", "lead": {"business_type": "cafe"},
+                                                   "summary": "زائر يسأل عن سعر عبوة البريوش، نشاطه مقهى."}
     r = wh(c, V, "Ahmed", "How much is the brioche bun pack?", "V2", phone="+96877001122")
     check("question -> natural answer from knowledge, no repeated greeting/file", to(r, V) and "1.900" in to(r, V)[0] and not files_to(r, V))
     vc = [x for x in CALLS[n_calls:] if x["tool"] == "reply_to_visitor"]
@@ -162,20 +165,26 @@ with TestClient(m.app) as c:
     SCRIPT["Can you send samples to our hotel in Nizwa? I'm Ahmed from Falaj Hotel"] = {
         "reply": "Of course — our sales team will arrange samples for Falaj Hotel and contact you shortly.",
         "needs_human": True, "human_reason": "Samples requested for a hotel in Nizwa", "language": "en",
-        "lead": {"name": "Ahmed", "business": "Falaj Hotel", "business_type": "hotel", "city": "Nizwa", "interest": "samples"}}
+        "lead": {"name": "Ahmed", "business": "Falaj Hotel", "business_type": "hotel", "city": "Nizwa", "interest": "samples"},
+        "summary": "أحمد من فندق فلج في نزوى، سأل عن سعر البريوش ويطلب عينات للفندق."}
     r = wh(c, V, "Ahmed", "Can you send samples to our hotel in Nizwa? I'm Ahmed from Falaj Hotel", "V3", phone="+96877001122")
     check("samples request -> polite reply to visitor", to(r, V) and "samples" in to(r, V)[0])
-    check("... and admin alerted with name, business and wa.me link", to(r, ADMIN) and "Falaj Hotel" in to(r, ADMIN)[0] and "wa.me/96877001122" in to(r, ADMIN)[0])
+    check("... and admin alerted with name, business, summary and wa.me link", to(r, ADMIN) and "Falaj Hotel" in to(r, ADMIN)[0]
+          and "wa.me/96877001122" in to(r, ADMIN)[0] and "يطلب عينات" in to(r, ADMIN)[0])
+    vc = [x for x in CALLS if x["tool"] == "reply_to_visitor"][-1]
+    check("previous summary passed to the AI so it can update it", "PREVIOUS SUMMARY: زائر يسأل عن سعر عبوة البريوش" in vc["prompt"])
     r = wh(c, V, "FDC Sales", "Hi Ahmed, this is Salim from FDC — I'll call you now.", "S1", phone="+96899999999", is_from_me=True)
     r = wh(c, V, "Ahmed", "great thanks, what time?", "V4", phone="+96877001122")
     check("after a team member replies manually, the bot stays silent", not to(r, V))
     leads = c.get("/api/exhibition/contacts").json()
     L = [x for x in leads if x["phone"] == "96877001122"]
-    check("lead captured: name, business, city, follow-up flag", L and L[0]["business"] == "Falaj Hotel" and L[0]["city"] == "Nizwa" and L[0]["needs_follow_up"])
+    check("lead captured: name, business, city, follow-up flag, summary, WhatsApp name kept",
+          L and L[0]["business"] == "Falaj Hotel" and L[0]["city"] == "Nizwa" and L[0]["needs_follow_up"]
+          and "فندق فلج" in L[0]["summary"] and L[0]["whatsapp_name"] == "Ahmed")
     x = c.get("/api/exhibition/contacts.xlsx")
     import openpyxl
     wb = openpyxl.load_workbook(io.BytesIO(x.content))
-    check("leads Excel export", x.status_code == 200 and wb.active["D2"].value == "Falaj Hotel")
+    check("leads Excel export incl. summary", x.status_code == 200 and wb.active["D2"].value == "Falaj Hotel" and "فندق فلج" in (wb.active["H2"].value or ""))
 
     V2 = "96877003344@s.whatsapp.net"
     SCRIPT["السلام عليكم، عندكم خبز برجر؟"] = {"reply": "وعليكم السلام، أهلاً بك! نعم لدينا خبز البريوش للبرجر 6 حبات. هل لديك مطعم؟", "needs_human": False, "language": "ar"}
@@ -226,14 +235,20 @@ with TestClient(m.app) as c:
     c.post("/api/exhibition/config", json={"is_enabled": True, "greeting_text": "أهلاً بكم في شركة تنمية الغذاء", "greeting_text_en": "Welcome to Food Development Company", "smart_replies": True})
     check("English greeting text saved", c.get("/api/exhibition/config").json()["greeting_text_en"] == "Welcome to Food Development Company")
     r = wh(c, "96877100001@s.whatsapp.net", "John", "Hello", "G1", phone="+96877100001")
-    check("visitor writes English -> English greeting", to(r, "96877100001@s.whatsapp.net") == ["Welcome to Food Development Company"])
+    check("visitor writes English -> English greeting + English intro question",
+          to(r, "96877100001@s.whatsapp.net") == ["Welcome to Food Development Company", "Could you kindly share your name and your company's name? 🌷"])
     r = wh(c, "96877100002@s.whatsapp.net", "خالد", "مرحبا", "G2", phone="+96877100002")
-    check("visitor writes Arabic -> Arabic greeting", to(r, "96877100002@s.whatsapp.net") == ["أهلاً بكم في شركة تنمية الغذاء"])
+    check("visitor writes Arabic -> Arabic greeting + Arabic intro question",
+          to(r, "96877100002@s.whatsapp.net") == ["أهلاً بكم في شركة تنمية الغذاء", "لطفاً، ممكن تعرّفنا باسمك واسم شركتك؟ 🌷"])
     r = wh(c, "96877100003@s.whatsapp.net", "X", "👍", "G3", phone="+96877100003")
     check("language unknown (emoji) -> Arabic greeting", to(r, "96877100003@s.whatsapp.net")[:1] == ["أهلاً بكم في شركة تنمية الغذاء"])
     c.post("/api/exhibition/config", json={"is_enabled": True, "greeting_text": "أهلاً بكم في شركة تنمية الغذاء", "greeting_text_en": "", "smart_replies": True})
     r = wh(c, "96877100004@s.whatsapp.net", "Sam", "Hi", "G4", phone="+96877100004")
-    check("English visitor but no English text -> Arabic greeting is used", to(r, "96877100004@s.whatsapp.net") == ["أهلاً بكم في شركة تنمية الغذاء"])
+    check("English visitor but no English text -> Arabic greeting is used", to(r, "96877100004@s.whatsapp.net")[0] == "أهلاً بكم في شركة تنمية الغذاء")
+    c.post("/api/exhibition/config", json={"is_enabled": True, "greeting_text": "أهلاً بكم", "greeting_text_en": "", "smart_replies": True, "ask_intro": False})
+    check("intro question can be switched off", c.get("/api/exhibition/config").json()["ask_intro"] is False)
+    r = wh(c, "96877100005@s.whatsapp.net", "Z", "مرحبا", "G5", phone="+96877100005")
+    check("... then only the greeting is sent", to(r, "96877100005@s.whatsapp.net") == ["أهلاً بكم"])
     r = wh(c, "96899999999@s.whatsapp.net", "Admin", "test", "A1", phone="+96899999999")
     check("admin's own number is not treated as a visitor", not r.get("actions"))
     c.post("/api/exhibition/config", json={"is_enabled": False, "greeting_text": "x", "smart_replies": True})

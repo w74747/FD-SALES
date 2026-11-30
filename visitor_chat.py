@@ -46,6 +46,8 @@ SCHEMA = [
         last_seen TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
         greeted_at TIMESTAMP WITH TIME ZONE
     );""",
+    "ALTER TABLE exhibition_contacts ADD COLUMN IF NOT EXISTS summary TEXT DEFAULT '';",
+    "ALTER TABLE exhibition_contacts ADD COLUMN IF NOT EXISTS whatsapp_name VARCHAR(150) DEFAULT '';",
 ]
 
 VISITOR_TOOL = {
@@ -60,8 +62,12 @@ VISITOR_TOOL = {
             "human_reason": {"type": "string", "description": "If needs_human: what the team must do, in English, one line."},
             "send_file": {"type": "boolean", "description": "True only if the visitor asks (again) for the catalogue/brochure/price file."},
             "language": {"type": "string", "enum": ["en", "ar"]},
+            "summary": {"type": "string", "description": "UPDATED running summary for the sales team, in Arabic, 1-3 short sentences: who the visitor is "
+                                                          "(name, company, type, city), what they asked for/are interested in, and any follow-up needed. "
+                                                          "Merge the PREVIOUS SUMMARY with what was learned now; keep facts, drop small talk."},
             "lead": {"type": "object", "properties": {
-                "name": {"type": "string"}, "business": {"type": "string", "description": "Company/shop/restaurant name if mentioned"},
+                "name": {"type": "string", "description": "The visitor's real name if they stated it (not the WhatsApp name)"},
+                "business": {"type": "string", "description": "Company/shop/restaurant name if mentioned"},
                 "business_type": {"type": "string", "description": "e.g. restaurant, cafe, hotel, supermarket, distributor, catering"},
                 "city": {"type": "string"}, "interest": {"type": "string", "description": "Products or needs they mentioned, short"}}},
         },
@@ -95,7 +101,8 @@ CONTENT
 - Quotation, samples, meeting, opening an account, placing an order, complaints → needs_human=true, short reply that the sales team will contact them.
 - Catalogue/brochure request → send_file=true with a one-line reply.
 
-LEAD QUESTIONS — the team needs the visitor's (1) type of business, (2) city, (3) products of interest.
+LEAD QUESTIONS — the team needs, in this order: (1) the visitor's name and company name (ask both in one polite question, e.g. "لطفاً، ممكن تعرّفنا باسمك واسم شركتك؟"), (2) type of business, (3) city, (4) products of interest.
+- Right after the welcome we already asked for their name and company; if they answered, thank them very briefly (without using the name) and continue.
 - Ask at most ONE, only if still unknown (see KNOWN ABOUT THEM), and only if the previous FDC message did NOT already end with a question.
 - Never repeat a question already asked in the conversation, even reworded. Never ask in a message that only says thanks/bye.
 - Many replies should have NO question at all.
@@ -121,6 +128,7 @@ def settings(conf: dict) -> dict:
     return {"enabled": conf.get("exhibition_auto_reply_enabled") == "true",
             "greeting": conf.get("exhibition_greeting_text", ""),
             "greeting_en": conf.get("exhibition_greeting_text_en", ""),
+            "ask_intro": conf.get("exhibition_ask_intro", "true") != "false",
             "smart": conf.get("exhibition_smart_replies", "true") != "false"}
 
 
@@ -229,6 +237,8 @@ async def handle_visitor_message(conn, msg, conf: dict, file_info: Optional[dict
 
         oe.record_message(cur, chat_id, msg.message_id or f"v-{uuid.uuid4().hex[:12]}", phone, msg.sender_name, False, text)
         contact = _upsert_contact(cur, chat_id, phone, msg.sender_name)
+        if not contact.get("whatsapp_name") and msg.sender_name:
+            cur.execute("UPDATE exhibition_contacts SET whatsapp_name = %s WHERE chat_id = %s;", ((msg.sender_name or "")[:150], chat_id))
         actions = []
         greeted_now = False
         if contact["needs_greeting"]:
@@ -237,6 +247,11 @@ async def handle_visitor_message(conn, msg, conf: dict, file_info: Optional[dict
                 actions.append(oe._action(chat_id, greeting))
                 oe.record_bot_message(cur, chat_id, greeting)
             actions += file_action(chat_id, file_info)
+            # سؤال التعارف بعد الترحيب والكتالوج (إذا كانت أول رسالة تحية فقط؛ إن كانت سؤالاً يجيب البوت أولاً ثم يسأل)
+            if st["ask_intro"] and TRIVIAL_GREETING_RE.match(text):
+                intro = i18n.t("ex_ask_intro", "ar" if i18n.has_arabic(text) or not _LATIN.search(text) else "en")
+                actions.append(oe._action(chat_id, intro))
+                oe.record_bot_message(cur, chat_id, intro)
             cur.execute("UPDATE exhibition_contacts SET greeted_at = NOW() WHERE chat_id = %s;", (chat_id,))
             greeted_now = True
         staff_active = _staff_active(cur, chat_id)
@@ -257,6 +272,7 @@ async def handle_visitor_message(conn, msg, conf: dict, file_info: Optional[dict
                     f"VISITOR (WhatsApp name, for our records only — never address them by name): {msg.sender_name or '-'} (+{phone})\n"
                     f"KNOWN ABOUT THEM: business={contact.get('business') or '-'}, type={contact.get('business_type') or '-'}, "
                     f"city={contact.get('city') or '-'}, interest={contact.get('interest') or '-'}\n"
+                    f"PREVIOUS SUMMARY: {contact.get('summary') or '(none yet)'}\n"
                     f"CONVERSATION SO FAR (oldest first):\n{conversation}\n\nLATEST MESSAGE FROM VISITOR:\n{text}"}]
         result = await ai_client.call_tool(VISITOR_SYSTEM, content, VISITOR_TOOL, max_tokens=1200)
         if result and not reply_ok(result.get("reply") or "", msg.sender_name or contact.get("name") or ""):
@@ -279,6 +295,8 @@ async def handle_visitor_message(conn, msg, conf: dict, file_info: Optional[dict
             if result.get("send_file") and not greeted_now:
                 actions += file_action(chat_id, file_info)
             lead = result.get("lead") or {}
+            if (result.get("summary") or "").strip():
+                cur.execute("UPDATE exhibition_contacts SET summary = %s WHERE chat_id = %s;", (result["summary"].strip()[:1000], chat_id))
             cur.execute("""
                 UPDATE exhibition_contacts SET language = %s,
                     name = CASE WHEN %s <> '' THEN %s ELSE name END,
@@ -309,6 +327,7 @@ async def handle_visitor_message(conn, msg, conf: dict, file_info: Optional[dict
                 actions.append(oe._action(admin_phone, i18n.t(
                     "al_visitor", admin_lang, name=c.get("name") or msg.sender_name or "-", phone=phone,
                     business=" · ".join(x for x in (c.get("business"), c.get("business_type"), c.get("city")) if x) or "-",
+                    summary=c.get("summary") or "-",
                     question=text[:400], reason=reason or "-", link=f"https://wa.me/{phone}" if phone else "-")))
     conn.commit()
     return {"status": "VISITOR_REPLIED" if result else "VISITOR_ESCALATED", "actions": actions}
@@ -325,18 +344,18 @@ def contacts_xlsx(rows: list) -> bytes:
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Exhibition leads"
-    head = ["Name", "Phone", "WhatsApp link", "Business", "Type", "City", "Interest", "Needs follow-up",
-            "Last open question", "Messages", "Language", "First contact", "Last message"]
+    head = ["Name", "Phone", "WhatsApp link", "Business", "Type", "City", "Interest", "Summary", "Needs follow-up",
+            "Last open question", "Messages", "Language", "WhatsApp name", "First contact", "Last message"]
     ws.append(head)
     for cell in ws[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="3A056A")
     for r in rows:
         ws.append([r["name"], r["phone"], f"https://wa.me/{r['phone']}" if r["phone"] else "", r["business"], r["business_type"],
-                   r["city"], r["interest"], "Yes" if r["needs_follow_up"] else "", r["last_question"], r["message_count"],
-                   r["language"], r["first_seen"].strftime("%Y-%m-%d %H:%M") if r["first_seen"] else "",
+                   r["city"], r["interest"], r.get("summary") or "", "Yes" if r["needs_follow_up"] else "", r["last_question"],
+                   r["message_count"], r["language"], r.get("whatsapp_name") or "", r["first_seen"].strftime("%Y-%m-%d %H:%M") if r["first_seen"] else "",
                    r["last_seen"].strftime("%Y-%m-%d %H:%M") if r["last_seen"] else ""])
-    for col, w in zip("ABCDEFGHIJKLM", (22, 15, 26, 24, 14, 14, 34, 10, 40, 9, 8, 16, 16)):
+    for col, w in zip("ABCDEFGHIJKLMNO", (22, 15, 26, 24, 14, 14, 30, 50, 10, 36, 9, 8, 18, 16, 16)):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "A2"
     buf = io.BytesIO()

@@ -787,7 +787,10 @@
                             <textarea id="exhibition-greeting-input-en" rows="3" dir="ltr" class="w-full p-2.5 border rounded-lg leading-relaxed" placeholder="Welcome to Food Development Company..."></textarea>
                             <div class="text-[10px] text-gray-500 mt-1">يُرسل الترحيب بلغة أول رسالة من الزائر. إذا تركت أحد النصين فارغاً يُرسل الآخر. ردود البوت على الأسئلة بعد ذلك تكون دائماً بلغة الزائر.</div>
                             <div class="flex justify-between items-center mt-1.5 gap-2">
-                                <label class="flex items-center gap-1.5 font-bold text-[#3A056A]"><input type="checkbox" id="exhibition-smart-toggle" onchange="saveExhibitionSettings()" class="accent-[#3A056A]"> ردود ذكية على الأسئلة من قاعدة المعرفة</label>
+                                <div class="space-y-1">
+                                    <label class="flex items-center gap-1.5 font-bold text-[#3A056A]"><input type="checkbox" id="exhibition-smart-toggle" onchange="saveExhibitionSettings()" class="accent-[#3A056A]"> ردود ذكية على الأسئلة من قاعدة المعرفة</label>
+                                    <label class="flex items-center gap-1.5 font-bold text-[#3A056A]"><input type="checkbox" id="exhibition-intro-toggle" onchange="saveExhibitionSettings()" class="accent-[#3A056A]"> بعد الترحيب: سؤال الزائر عن اسمه واسم شركته</label>
+                                </div>
                                 <button onclick="saveExhibitionSettings(true)" class="px-3 py-1.5 brand-primary-bg text-white font-bold rounded-lg text-xs">حفظ نص الترحيب</button>
                             </div>
                             <div id="exhibition-ai-warning" class="hidden mt-1.5 text-[11px] text-red-600 font-bold">⚠️ الذكاء الاصطناعي غير مفعّل (ANTHROPIC_API_KEY) — سيُرسل الترحيب والملف فقط، وتُحوَّل الأسئلة لك.</div>
@@ -820,8 +823,8 @@
                     <div class="overflow-x-auto max-h-96">
                         <table class="w-full text-xs text-right">
                             <thead class="bg-gray-50 text-gray-600 sticky top-0"><tr>
-                                <th class="p-2">الاسم</th><th class="p-2">الرقم</th><th class="p-2">النشاط / المدينة</th><th class="p-2">الاهتمام</th>
-                                <th class="p-2">آخر سؤال مفتوح</th><th class="p-2">الرسائل</th><th class="p-2">آخر تواصل</th></tr></thead>
+                                <th class="p-2">الاسم</th><th class="p-2">الرقم</th><th class="p-2">الشركة / النشاط / المدينة</th><th class="p-2">الاهتمام</th>
+                                <th class="p-2">ملخص المحادثة</th><th class="p-2">الرسائل</th><th class="p-2">آخر تواصل</th></tr></thead>
                             <tbody id="exhibition-contacts-body"><tr><td colspan="7" class="p-3 text-gray-400">لا يوجد زوار بعد</td></tr></tbody>
                         </table>
                     </div>
@@ -2543,6 +2546,8 @@
                 if (greetingEn) greetingEn.value = data.greeting_text_en || '';
                 const smart = document.getElementById('exhibition-smart-toggle');
                 if (smart) smart.checked = data.smart_replies !== false;
+                const intro = document.getElementById('exhibition-intro-toggle');
+                if (intro) intro.checked = data.ask_intro !== false;
                 const warn = document.getElementById('exhibition-ai-warning');
                 if (warn) warn.classList.toggle('hidden', data.ai_enabled !== false);
                 if (catalogStatus) {
@@ -2568,7 +2573,8 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ is_enabled, greeting_text, smart_replies: document.getElementById('exhibition-smart-toggle').checked,
-                                       greeting_text_en: document.getElementById('exhibition-greeting-input-en').value.trim() })
+                                       greeting_text_en: document.getElementById('exhibition-greeting-input-en').value.trim(),
+                                       ask_intro: document.getElementById('exhibition-intro-toggle').checked })
             });
 
             if (res.ok && showNotice) {
@@ -2607,7 +2613,8 @@
                     '<td class="p-2 font-mono" dir="ltr">' + (r.phone ? '<a class="text-[#3A056A] underline" target="_blank" href="https://wa.me/' + escHtml(r.phone) + '">+' + escHtml(r.phone) + '</a>' : '-') + '</td>' +
                     '<td class="p-2">' + escHtml([r.business, r.business_type, r.city].filter(Boolean).join(' · ') || '-') + '</td>' +
                     '<td class="p-2">' + escHtml(r.interest || '-') + '</td>' +
-                    '<td class="p-2 text-gray-600">' + escHtml(r.needs_follow_up ? (r.last_question || '') : '') + '</td>' +
+                    '<td class="p-2 text-gray-700 min-w-[16rem]">' + escHtml(r.summary || '') +
+                        (r.needs_follow_up && r.last_question ? '<div class="text-amber-700 text-[10px] mt-1">سؤال مفتوح: ' + escHtml(r.last_question) + '</div>' : '') + '</td>' +
                     '<td class="p-2 text-center">' + (r.message_count || 0) + '</td>' +
                     '<td class="p-2 text-gray-500" dir="ltr">' + escHtml((r.last_seen || '').replace('T', ' ').slice(0, 16)) + '</td></tr>').join('');
             } catch (e) {}
