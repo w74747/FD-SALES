@@ -244,6 +244,22 @@ with TestClient(m.app) as c:
     r = wh(c, LIDCHAT, "Hidden", "thanks", "L3", phone="+96899112233")
     Lc = [x for x in c.get("/api/exhibition/contacts").json() if x["chat_id"] == LIDCHAT]
     check("real number (senderPn) arrives later -> phone updated", Lc and Lc[0]["phone"] == "96899112233")
+    # ربط المعرّف بالرقم من مزامنة جهات الاتصال: يكمل رقم زائر سابق، ويُستخدم للزوار الجدد
+    LID2 = "255500011122233@lid"
+    wh(c, LID2, "Old visitor", "Hi", "M1", phone="+255500011122233", sender_is_lid=True)
+    bad = c.post("/api/internal/lid-map", json={"lid": "255500011122233", "phone": "96891112222"})
+    check("lid-map endpoint requires the internal token", bad.status_code in (401, 403))
+    r = c.post("/api/internal/lid-map", headers=H, json={"lid": "255500011122233", "phone": "96891112222"}).json()
+    Lc = [x for x in c.get("/api/exhibition/contacts").json() if x["chat_id"] == LID2]
+    check("contact-sync mapping fills the earlier visitor's phone", r["filled"] == 1 and Lc and Lc[0]["phone"] == "96891112222")
+    c.post("/api/internal/lid-map", headers=H, json={"lid": "366600011122233", "phone": "96893334444"})
+    wh(c, "366600011122233@lid", "New", "Hi", "M2", phone="+366600011122233", sender_is_lid=True)
+    Lc = [x for x in c.get("/api/exhibition/contacts").json() if x["chat_id"] == "366600011122233@lid"]
+    check("new LID visitor resolved from the saved mapping", Lc and Lc[0]["phone"] == "96893334444")
+    x = c.get("/api/exhibition/contacts.xlsx")
+    wb = openpyxl.load_workbook(io.BytesIO(x.content))
+    phones = [str(c_.value) for c_ in wb.active["B"]]
+    check("Excel export contains the resolved phone numbers", "96893334444" in phones and "96891112222" in phones)
     check("prompt asks for Modern Standard Arabic, not dialect", "Modern Standard Arabic" in visitor_chat.VISITOR_SYSTEM and "وش" in visitor_chat.VISITOR_SYSTEM)
 
     # الترحيب بلغة الزائر

@@ -107,6 +107,14 @@ function isInternalStaffName(pushName) {
 // معرّفات الرسائل التي أرسلها البوت نفسه، حتى لا تُعامل كرسائل من فريق العمل
 // معرّف واتساب الداخلي (LID) ← رقم الهاتف، لمن عرفنا رقمه من رسالة سابقة
 const lidToPhone = new Map();
+// حفظ ربط المعرّف الداخلي (LID) برقم الهاتف في الخادم: يبقى بعد إعادة التشغيل ويُكمل أرقام الزوار السابقين
+function rememberLid(lidJid, pnJid) {
+  const lid = String(lidJid || '').split('@')[0].split(':')[0];
+  const phone = String(pnJid || '').split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+  if (!lid || !phone || !String(lidJid).includes('lid') || lidToPhone.get(lid) === phone) return;
+  lidToPhone.set(lid, phone);
+  coreApi.post('/api/internal/lid-map', { lid, phone }, { timeout: 8000 }).catch(() => {});
+}
 const botSentIds = new Set();
 function rememberBotMessage(sent) {
   if (sent && sent.key && sent.key.id) {
@@ -305,6 +313,18 @@ async function startOperationsWhatsApp() {
       }
     });
 
+    // مصادر ربط المعرّف بالرقم: مشاركة الرقم، ومزامنة جهات الاتصال
+    sock.ev.on('chats.phoneNumberShare', ({ lid, jid }) => rememberLid(lid, jid));
+    const onContacts = (list) => {
+      for (const c of list || []) {
+        if (c.lid && c.jid) rememberLid(c.lid, c.jid);
+        else if (c.id && c.id.endsWith('@lid') && c.jid) rememberLid(c.id, c.jid);
+        else if (c.id && c.id.endsWith('@s.whatsapp.net') && c.lid) rememberLid(c.lid, c.id);
+      }
+    };
+    sock.ev.on('contacts.upsert', onContacts);
+    sock.ev.on('contacts.update', onContacts);
+
     sock.ev.on('messages.upsert', async (m) => {
       if (!m.messages || m.messages.length === 0) return;
       // معالجة كل الرسائل في الدفعة (كان يُعالج الأول فقط فتضيع طلبيات تصل معاً)
@@ -351,9 +371,10 @@ async function processIncomingMessage(sock, msg) {
         const isLid = !isFromMe && senderJid.endsWith('@lid');
         let senderPhone;
         let senderIsLid = false;
+        if (isLid) console.log(`[LID] chat=${chatId} sender=${senderJid} senderPn=${pnJid || '-'} cached=${lidToPhone.has(senderJid.split('@')[0])}`);
         if (isLid && pnJid) {
           senderPhone = pnJid.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
-          lidToPhone.set(senderJid.split('@')[0], senderPhone);
+          rememberLid(senderJid, pnJid);
         } else if (isLid && lidToPhone.has(senderJid.split('@')[0])) {
           senderPhone = lidToPhone.get(senderJid.split('@')[0]);
         } else if (isLid) {
