@@ -22,7 +22,7 @@ ANSWER_PROMPTS = []
 async def fake_ai(system, content, tool, use_vision=False, max_tokens=2000, **kw):
     t = [c for c in content if c["type"] == "text"][-1]["text"]
     if tool["name"] == "answer_customer":
-        ANSWER_PROMPTS.append(t); return {"can_answer": True, "answer": "ok"}
+        ANSWER_PROMPTS.append("\n".join(c["text"] for c in content if c["type"] == "text")); return {"can_answer": True, "answer": "ok"}
     return SCRIPT.get(t.split('"""')[-2].strip())
 ai_client.call_tool = fake_ai
 res = []

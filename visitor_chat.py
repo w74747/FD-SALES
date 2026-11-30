@@ -186,12 +186,12 @@ async def handle_visitor_message(conn, msg, conf: dict, file_info: Optional[dict
 
     result = None
     if ai_client.is_enabled() and kb.strip():
-        content = [{"type": "text", "text":
-                    f"COMPANY KNOWLEDGE:\n{kb}\n\n---\nVISITOR: {msg.sender_name or '-'} (+{phone})\n"
+        content = knowledge.knowledge_blocks(kb) + [{"type": "text", "text":
+                    f"VISITOR: {msg.sender_name or '-'} (+{phone})\n"
                     f"KNOWN ABOUT THEM: business={contact.get('business') or '-'}, type={contact.get('business_type') or '-'}, "
                     f"city={contact.get('city') or '-'}, interest={contact.get('interest') or '-'}\n"
                     f"CONVERSATION SO FAR (oldest first):\n{conversation}\n\nLATEST MESSAGE FROM VISITOR:\n{text}"}]
-        result = await ai_client.call_tool(VISITOR_SYSTEM, content, VISITOR_TOOL, max_tokens=700, temperature=0.6)
+        result = await ai_client.call_tool(VISITOR_SYSTEM, content, VISITOR_TOOL, max_tokens=1200)
 
     with conn.cursor() as cur:
         if result and (result.get("reply") or "").strip():

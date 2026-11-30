@@ -32,7 +32,7 @@ ANSWERS = {}       # question -> answer tool result
 async def fake_ai(system, content, tool, use_vision=False, max_tokens=2000, **kw):
     text_block = [c for c in content if c["type"] == "text"][-1]["text"]
     if tool["name"] == "answer_customer":
-        AI_CALLS.append({"tool": "answer", "prompt": text_block})
+        AI_CALLS.append({"tool": "answer", "prompt": "\n".join(c["text"] for c in content if c["type"] == "text")})
         q = text_block.split("):\n")[-1].strip()
         return ANSWERS.get(q, {"can_answer": False, "escalation_reason": "غير موجود في قاعدة المعرفة"})
     if tool["name"] == "record_document_text":

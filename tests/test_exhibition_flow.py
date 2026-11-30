@@ -81,7 +81,7 @@ with TestClient(m.app) as c:
     conn = m.get_db_connection(); cur = conn.cursor(); cur.execute("SELECT status FROM ai_retry_queue ORDER BY id"); st = [x["status"] for x in cur.fetchall()]; conn.close()
     check("queue rows marked done", st and all(x == "done" for x in st))
     t = c.get("/api/system/ai-test").json()
-    check("AI self-test endpoint reports models + queue", "text_model" in t and "queued" in t)
+    check("AI self-test endpoint reports providers + queue", "providers" in t and "queued" in t)
 
     # ---------------- B) branches: neighbourhood understood + learned ----------------
     print("\n-- branches --")
@@ -157,8 +157,8 @@ with TestClient(m.app) as c:
     r = wh(c, V, "Ahmed", "How much is the brioche bun pack?", "V2", phone="+96877001122")
     check("question -> natural answer from knowledge, no repeated greeting/file", to(r, V) and "1.900" in to(r, V)[0] and not files_to(r, V))
     vc = [x for x in CALLS[n_calls:] if x["tool"] == "reply_to_visitor"]
-    check("AI got knowledge + conversation and a non-zero temperature (human tone)",
-          vc and "Brioche Bun 6pcs 65g" in vc[0]["prompt"] and "Welcome to FDC" in vc[0]["prompt"] and vc[0]["temperature"] > 0)
+    check("AI got the knowledge base (cached block) + the conversation so far",
+          vc and "Brioche Bun 6pcs 65g" in vc[0]["prompt"] and "Welcome to FDC" in vc[0]["prompt"])
     SCRIPT["Can you send samples to our hotel in Nizwa? I'm Ahmed from Falaj Hotel"] = {
         "reply": "Of course, Ahmed — I'll ask our sales team to arrange samples for Falaj Hotel and they'll contact you shortly.",
         "needs_human": True, "human_reason": "Samples requested for a hotel in Nizwa", "language": "en",
