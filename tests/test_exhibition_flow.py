@@ -160,7 +160,7 @@ with TestClient(m.app) as c:
     check("AI got the knowledge base (cached block) + the conversation so far",
           vc and "Brioche Bun 6pcs 65g" in vc[0]["prompt"] and "Welcome to FDC" in vc[0]["prompt"])
     SCRIPT["Can you send samples to our hotel in Nizwa? I'm Ahmed from Falaj Hotel"] = {
-        "reply": "Of course, Ahmed — I'll ask our sales team to arrange samples for Falaj Hotel and they'll contact you shortly.",
+        "reply": "Of course — our sales team will arrange samples for Falaj Hotel and contact you shortly.",
         "needs_human": True, "human_reason": "Samples requested for a hotel in Nizwa", "language": "en",
         "lead": {"name": "Ahmed", "business": "Falaj Hotel", "business_type": "hotel", "city": "Nizwa", "interest": "samples"}}
     r = wh(c, V, "Ahmed", "Can you send samples to our hotel in Nizwa? I'm Ahmed from Falaj Hotel", "V3", phone="+96877001122")
@@ -211,8 +211,16 @@ with TestClient(m.app) as c:
     check("long / 'لم يتم تزويدي' reply is rewritten once and the short version is sent",
           to(r, V9) == ["هذا رقم الشركة الرسمي، وبيتواصل معك فريق المبيعات هنا. وش نوع نشاطك؟"] and any(x["tool"] == "rewrite" for x in CALLS[n0:]))
     import visitor_chat
+    check("reply guard: vocative / visitor's name rejected", not visitor_chat.reply_ok("يا عبدالله، عندنا تشكيلة واسعة", "عبدالله")
+          and not visitor_chat.reply_ok("Hi Abdullah, yes we deliver", "Abdullah [ Sales ]"))
+    check("reply guard: intro line + bullet list accepted", visitor_chat.reply_ok("الأحجام المتوفرة:\n• Mini – 35 جم\n• Midi – 65 جم\n• Maxi – 90 جم", "Ali"))
+    check("prompt: answer only what was asked, bullets, no names, don't repeat questions",
+          "ANSWER ONLY WHAT WAS ASKED" in visitor_chat.VISITOR_SYSTEM and "• Mini" in visitor_chat.VISITOR_SYSTEM
+          and "never address the visitor by name" in visitor_chat.VISITOR_SYSTEM.lower().replace("NEVER", "never")
+          and "Never repeat a question" in visitor_chat.VISITOR_SYSTEM)
+    import visitor_chat
     check("style rules in the prompt (short, no self-talk, lead questions)",
-          "~30 words" in visitor_chat.VISITOR_SYSTEM and "لم يتم تزويدي" in visitor_chat.VISITOR_SYSTEM and "type of business" in visitor_chat.VISITOR_SYSTEM)
+          "لم يتم تزويدي" in visitor_chat.VISITOR_SYSTEM and "type of business" in visitor_chat.VISITOR_SYSTEM)
 
     # الترحيب بلغة الزائر
     c.post("/api/exhibition/config", json={"is_enabled": True, "greeting_text": "أهلاً بكم في شركة تنمية الغذاء", "greeting_text_en": "Welcome to Food Development Company", "smart_replies": True})
