@@ -130,8 +130,10 @@ M = {
     "al_escalation": {"en": "\nEscalation reason: {reason}", "ar": "\nسبب التحويل: {reason}"},
     "al_autoreply_off": {"en": "auto-reply is off", "ar": "الرد الآلي غير مفعّل"},
 
-    "al_visitor": {"en": "📩 *Visitor needs follow-up* — {name}\nPhone: +{phone}  ({link})\nBusiness: {business}\nSummary: {summary}\nMessage: {question}\nWhat's needed: {reason}",
-                   "ar": "📩 *زائر يحتاج متابعة* — {name}\nالرقم: +{phone}  ({link})\nالنشاط: {business}\nالملخص: {summary}\nرسالته: {question}\nالمطلوب: {reason}"},
+    "phone_hidden": {"en": "hidden by WhatsApp", "ar": "مخفي من واتساب"},
+    "reply_in_chat": {"en": "reply from the bot's WhatsApp chat", "ar": "رد من محادثته في واتساب الشركة"},
+    "al_visitor": {"en": "📩 *Visitor needs follow-up* — {name}\nPhone: {phone}  ({link})\nBusiness: {business}\nSummary: {summary}\nMessage: {question}\nWhat's needed: {reason}",
+                   "ar": "📩 *زائر يحتاج متابعة* — {name}\nالرقم: {phone}  ({link})\nالنشاط: {business}\nالملخص: {summary}\nرسالته: {question}\nالمطلوب: {reason}"},
     "ex_ask_intro": {"en": "Could you kindly share your name and your company's name? 🌷", "ar": "لطفاً، ممكن تعرّفنا باسمك واسم شركتك؟ 🌷"},
 
     # ---------- رسائل البوت في مجموعة العميل ----------

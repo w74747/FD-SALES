@@ -231,6 +231,21 @@ with TestClient(m.app) as c:
     check("style rules in the prompt (short, no self-talk, lead questions)",
           "لم يتم تزويدي" in visitor_chat.VISITOR_SYSTEM and "type of business" in visitor_chat.VISITOR_SYSTEM)
 
+    # واتساب يخفي الرقم (LID): لا يُسجَّل المعرّف كرقم، ويُحدَّث عند وصول الرقم الحقيقي
+    LIDCHAT = "174779499864278@lid"
+    r = wh(c, LIDCHAT, "Hidden", "Hi", "L1", phone="+174779499864278", sender_is_lid=True)
+    Lc = [x for x in c.get("/api/exhibition/contacts").json() if x["chat_id"] == LIDCHAT]
+    check("LID sender: internal ID not stored as phone", Lc and Lc[0]["phone"] == "")
+    check("... but the bot still replies in that chat", to(r, LIDCHAT))
+    SCRIPT["Need samples please"] = {"reply": "Sure — our sales team will contact you here shortly.", "needs_human": True,
+                                     "human_reason": "samples", "language": "en"}
+    r = wh(c, LIDCHAT, "Hidden", "Need samples please", "L2", phone="+174779499864278", sender_is_lid=True)
+    check("admin alert says the number is hidden (no fake wa.me link)", to(r, ADMIN) and "hidden by WhatsApp" in to(r, ADMIN)[0] and "wa.me/1747" not in to(r, ADMIN)[0])
+    r = wh(c, LIDCHAT, "Hidden", "thanks", "L3", phone="+96899112233")
+    Lc = [x for x in c.get("/api/exhibition/contacts").json() if x["chat_id"] == LIDCHAT]
+    check("real number (senderPn) arrives later -> phone updated", Lc and Lc[0]["phone"] == "96899112233")
+    check("prompt asks for Modern Standard Arabic, not dialect", "Modern Standard Arabic" in visitor_chat.VISITOR_SYSTEM and "وش" in visitor_chat.VISITOR_SYSTEM)
+
     # الترحيب بلغة الزائر
     c.post("/api/exhibition/config", json={"is_enabled": True, "greeting_text": "أهلاً بكم في شركة تنمية الغذاء", "greeting_text_en": "Welcome to Food Development Company", "smart_replies": True})
     check("English greeting text saved", c.get("/api/exhibition/config").json()["greeting_text_en"] == "Welcome to Food Development Company")

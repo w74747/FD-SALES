@@ -2610,7 +2610,7 @@
                 if (!Array.isArray(rows) || !rows.length) { body.innerHTML = '<tr><td colspan="7" class="p-3 text-gray-400">لا يوجد زوار بعد</td></tr>'; return; }
                 body.innerHTML = rows.map(r => '<tr class="border-t ' + (r.needs_follow_up ? 'bg-amber-50' : '') + '">' +
                     '<td class="p-2 font-bold">' + escHtml(r.name || '-') + (r.needs_follow_up ? ' <span class="text-amber-700 text-[10px]">● يحتاج متابعة</span>' : '') + '</td>' +
-                    '<td class="p-2 font-mono" dir="ltr">' + (r.phone ? '<a class="text-[#3A056A] underline" target="_blank" href="https://wa.me/' + escHtml(r.phone) + '">+' + escHtml(r.phone) + '</a>' : '-') + '</td>' +
+                    '<td class="p-2 font-mono" dir="ltr">' + (r.phone ? '<a class="text-[#3A056A] underline" target="_blank" href="https://wa.me/' + escHtml(r.phone) + '">+' + escHtml(r.phone) + '</a>' : '<span class="text-gray-400 font-sans" title="واتساب لم يرسل رقم هذا الزائر؛ يمكنك الرد عليه من محادثته">مخفي من واتساب</span>') + '</td>' +
                     '<td class="p-2">' + escHtml([r.business, r.business_type, r.city].filter(Boolean).join(' · ') || '-') + '</td>' +
                     '<td class="p-2">' + escHtml(r.interest || '-') + '</td>' +
                     '<td class="p-2 text-gray-700 min-w-[16rem]">' + escHtml(r.summary || '') +

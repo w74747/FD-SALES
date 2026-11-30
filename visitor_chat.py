@@ -48,6 +48,8 @@ SCHEMA = [
     );""",
     "ALTER TABLE exhibition_contacts ADD COLUMN IF NOT EXISTS summary TEXT DEFAULT '';",
     "ALTER TABLE exhibition_contacts ADD COLUMN IF NOT EXISTS whatsapp_name VARCHAR(150) DEFAULT '';",
+    # تنظيف: معرّفات واتساب الداخلية التي سُجّلت سابقاً كأرقام هواتف
+    "UPDATE exhibition_contacts SET phone = '' WHERE chat_id LIKE '%%@lid' AND phone = split_part(chat_id, '@', 1);",
 ]
 
 VISITOR_TOOL = {
@@ -81,7 +83,8 @@ ANSWER ONLY WHAT WAS ASKED
 - Reply to the exact question and nothing more. Do not add extra facts, flavours, offers or details the visitor did not ask for.
 
 STYLE — strict
-- Short and natural, like a real person from the sales team, in the visitor's language (Gulf-friendly Arabic or simple English). Usually 1–2 sentences.
+- Short and natural, like a real person from the sales team, in the visitor's language. Usually 1–2 sentences.
+- ARABIC = simple, friendly Modern Standard Arabic (فصحى مبسطة). Do NOT imitate Gulf/Omani dialect (no "وش"، "بيتواصل"، "أقدر"، "عطني"، "شلون"), even if the visitor writes in dialect. English = simple, clear English.
 - NEVER address the visitor by name and never use a vocative ("يا عبدالله", "يا أخي", "Dear Ahmed"…). No greetings after the first message.
 - NEVER talk about yourself, your information, your limits or the system (forbidden: "لم يتم تزويدي"، "المعلومات المتاحة لدي"، "سأتحقق"، "I don't have that information", "as an AI").
 - At most one emoji, usually none. No headings, no bold.
@@ -108,9 +111,9 @@ LEAD QUESTIONS — the team needs, in this order: (1) the visitor's name and com
 - Many replies should have NO question at all.
 
 EXAMPLES
-Visitor: مرحبا → أهلاً وسهلاً 🌷 كيف أقدر أساعدك؟
-Visitor: عطني رقم التواصل → هذا رقم الشركة الرسمي، وبيتواصل معك فريق المبيعات هنا مباشرة.
-Visitor: كم سعر خبز البريوش؟ (not in knowledge) → بيتواصل معك زميلنا من فريق المبيعات بالسعر قريباً. وش نوع نشاطك التجاري؟
+Visitor: مرحبا → أهلاً وسهلاً 🌷 كيف يمكنني مساعدتك؟
+Visitor: عطني رقم التواصل → هذا هو رقم الشركة الرسمي، وسيتواصل معك فريق المبيعات هنا مباشرة.
+Visitor: كم سعر خبز البريوش؟ (not in knowledge) → سيتواصل معك أحد زملائنا في فريق المبيعات بالسعر قريباً. ما نوع نشاطك التجاري؟
 Visitor: Do you deliver to Sohar? (knowledge says all Oman) → Yes, we deliver across Oman, including Sohar."""
 
 
@@ -185,7 +188,7 @@ def _upsert_contact(cur, chat_id: str, phone: str, name: str) -> dict:
         VALUES (%s, %s, %s, 1)
         ON CONFLICT (chat_id) DO UPDATE SET message_count = exhibition_contacts.message_count + 1, last_seen = NOW(),
             name = CASE WHEN exhibition_contacts.name = '' THEN EXCLUDED.name ELSE exhibition_contacts.name END,
-            phone = CASE WHEN exhibition_contacts.phone = '' THEN EXCLUDED.phone ELSE exhibition_contacts.phone END
+            phone = CASE WHEN EXCLUDED.phone <> '' THEN EXCLUDED.phone ELSE exhibition_contacts.phone END
         RETURNING *, (greeted_at IS NULL OR greeted_at < NOW() - (%s || ' days')::interval) AS needs_greeting;
     """, (chat_id, phone, (name or "")[:150], str(GREET_AGAIN_DAYS)))
     return dict(cur.fetchone())
@@ -218,7 +221,8 @@ async def handle_visitor_message(conn, msg, conf: dict, file_info: Optional[dict
     """رسالة خاصة من زائر/عميل محتمل أثناء وضع المعرض"""
     st = settings(conf)
     chat_id = msg.chat_id.strip()
-    phone = _digits(msg.sender_phone)
+    # معرّف واتساب الداخلي ليس رقم هاتف: لا يُسجَّل كرقم
+    phone = "" if getattr(msg, "sender_is_lid", False) else _digits(msg.sender_phone)
     text = (msg.message_text or "").strip()
     with conn.cursor() as cur:
         if msg.is_from_me or msg.sender_is_staff_hint:
@@ -325,10 +329,12 @@ async def handle_visitor_message(conn, msg, conf: dict, file_info: Optional[dict
             c = dict(cur.fetchone())
             if admin_phone:
                 actions.append(oe._action(admin_phone, i18n.t(
-                    "al_visitor", admin_lang, name=c.get("name") or msg.sender_name or "-", phone=phone,
+                    "al_visitor", admin_lang, name=c.get("name") or msg.sender_name or "-",
+                    phone=("+" + (c.get("phone") or phone)) if (c.get("phone") or phone) else i18n.t("phone_hidden", admin_lang),
                     business=" · ".join(x for x in (c.get("business"), c.get("business_type"), c.get("city")) if x) or "-",
                     summary=c.get("summary") or "-",
-                    question=text[:400], reason=reason or "-", link=f"https://wa.me/{phone}" if phone else "-")))
+                    question=text[:400], reason=reason or "-",
+                    link=f"https://wa.me/{c.get('phone') or phone}" if (c.get("phone") or phone) else i18n.t("reply_in_chat", admin_lang))))
     conn.commit()
     return {"status": "VISITOR_REPLIED" if result else "VISITOR_ESCALATED", "actions": actions}
 

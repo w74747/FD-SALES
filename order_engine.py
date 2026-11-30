@@ -812,7 +812,7 @@ Rules:
   * If exactly one registered branch fits (e.g. the only branch in Muscat when they say a Muscat neighbourhood), use it confidently — do NOT ask.
   * Ask only when it is genuinely unclear: two or more registered branches could fit, or the place is far from every registered branch. Then set ambiguity=interpretation and in clarification_question name the candidate registered branches so the customer can simply pick one.
   * Only output a name that is not registered for a genuinely new branch (then needs_confirmation=true).
-- clarification_question: ONE short question in the customer's language only (never two languages in one message).
+- clarification_question: ONE short question in the customer's language only (never two languages in one message). Arabic: simple Modern Standard Arabic (فصحى مبسطة), not dialect.
 - Never invent quantities. If the quantity is missing, it is not an order (or ask).
 - If you had to guess the product, branch, unit or date, set needs_confirmation=true, ambiguity=interpretation and ask the customer one short question in their language.
 - Staff messages and our earlier bot messages are context only; you are classifying the LATEST CUSTOMER message.
