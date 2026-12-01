@@ -270,6 +270,11 @@
     </aside>
 
     <main class="flex-1 flex flex-col overflow-hidden bg-[#F8FAFC]">
+        <!-- تنبيه واضح عند انقطاع الواتساب: البوت لا يستقبل ولا يرد حتى يعود الاتصال -->
+        <div id="wa-down-banner" class="hidden no-print bg-red-600 text-white text-xs font-bold px-4 py-2 flex items-center justify-between gap-3">
+            <span id="wa-down-text">⚠️ الواتساب غير متصل — البوت لا يستقبل الرسائل ولا يرد حالياً.</span>
+            <button onclick="openWhatsAppModal()" class="px-3 py-1 bg-white text-red-700 rounded-lg">فتح إعدادات الربط</button>
+        </div>
         <header class="h-16 bg-white border-b brand-border flex items-center justify-between px-6 flex-shrink-0 z-10 shadow-xs no-print">
             <div class="flex items-center gap-3">
                 <span class="text-xs text-gray-400 font-medium">نظام المبيعات التنفيذي</span>
@@ -1468,6 +1473,14 @@
                 const res = await fetch('/api/whatsapp/status?t=' + new Date().getTime());
                 const data = await res.json();
                 window.appState.whatsappStatus = data;
+                const banner = document.getElementById('wa-down-banner');
+                if (banner) {
+                    banner.classList.toggle('hidden', !!data.connected);
+                    const t = document.getElementById('wa-down-text');
+                    if (t && !data.connected) t.textContent = data.status === 'connecting'
+                        ? '⏳ الواتساب يعيد الاتصال تلقائياً... إذا استمر هذا أكثر من دقيقتين افتح إعدادات الربط.'
+                        : '⚠️ الواتساب غير متصل — البوت لا يستقبل الرسائل ولا يرد حالياً. افتح إعدادات الربط وامسح رمز QR.';
+                }
 
                 const btn = document.getElementById('top-bar-wa-btn');
                 const dot = document.getElementById('top-bar-wa-dot');
@@ -2602,6 +2615,38 @@
             }
         };
 
+        window.openVisitorChat = async function(chatId, name) {
+            let modal = document.getElementById('visitor-chat-modal');
+            if (!modal) {
+                modal = document.createElement('div');
+                modal.id = 'visitor-chat-modal';
+                modal.className = 'fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4';
+                modal.innerHTML = '<div class="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[85vh] flex flex-col">' +
+                    '<div class="flex justify-between items-center p-4 border-b"><div id="visitor-chat-title" class="font-bold text-sm text-[#3A056A]"></div>' +
+                    '<button onclick="document.getElementById(\'visitor-chat-modal\').classList.add(\'hidden\')" class="text-gray-500 text-lg">✕</button></div>' +
+                    '<div id="visitor-chat-body" class="p-4 overflow-y-auto space-y-2 bg-[#efeae2] flex-1"></div></div>';
+                modal.addEventListener('click', e => { if (e.target === modal) modal.classList.add('hidden'); });
+                document.body.appendChild(modal);
+            }
+            modal.classList.remove('hidden');
+            document.getElementById('visitor-chat-title').textContent = '💬 ' + (name || chatId);
+            const body = document.getElementById('visitor-chat-body');
+            body.innerHTML = '<div class="text-xs text-gray-500">جارٍ التحميل...</div>';
+            try {
+                const msgs = await (await fetch('/api/exhibition/contacts/' + encodeURIComponent(chatId) + '/messages')).json();
+                const label = { visitor: 'الزائر', bot: '🤖 البوت', staff: '👤 الفريق' };
+                body.innerHTML = (msgs || []).map(m => {
+                    const mine = m.who !== 'visitor';
+                    return '<div class="flex ' + (mine ? 'justify-start' : 'justify-end') + '"><div class="max-w-[85%] rounded-xl px-3 py-2 text-xs shadow-sm ' +
+                        (m.who === 'bot' ? 'bg-[#d9fdd3]' : m.who === 'staff' ? 'bg-blue-50' : 'bg-white') + '">' +
+                        '<div class="text-[10px] font-bold text-gray-500 mb-0.5">' + label[m.who] + '</div>' +
+                        '<div class="whitespace-pre-wrap" dir="auto">' + escHtml(m.text || (m.media ? '[' + m.media + ']' : '')) + '</div>' +
+                        '<div class="text-[9px] text-gray-400 mt-1" dir="ltr">' + escHtml((m.at || '').replace('T', ' ').slice(0, 16)) + '</div></div></div>';
+                }).join('') || '<div class="text-xs text-gray-500">لا توجد رسائل</div>';
+                body.scrollTop = body.scrollHeight;
+            } catch (e) { body.innerHTML = '<div class="text-xs text-red-600">تعذر تحميل المحادثة</div>'; }
+        };
+
         window.loadExhibitionContacts = async function() {
             const body = document.getElementById('exhibition-contacts-body');
             if (!body) return;
@@ -2609,7 +2654,8 @@
                 const rows = await (await fetch('/api/exhibition/contacts')).json();
                 if (!Array.isArray(rows) || !rows.length) { body.innerHTML = '<tr><td colspan="7" class="p-3 text-gray-400">لا يوجد زوار بعد</td></tr>'; return; }
                 body.innerHTML = rows.map(r => '<tr class="border-t ' + (r.needs_follow_up ? 'bg-amber-50' : '') + '">' +
-                    '<td class="p-2 font-bold">' + escHtml(r.name || '-') + (r.needs_follow_up ? ' <span class="text-amber-700 text-[10px]">● يحتاج متابعة</span>' : '') + '</td>' +
+                    '<td class="p-2 font-bold">' + escHtml(r.name || '-') + (r.needs_follow_up ? ' <span class="text-amber-700 text-[10px]">● يحتاج متابعة</span>' : '') +
+                        '<div><button onclick="openVisitorChat(\'' + escHtml(r.chat_id) + '\', \'' + escHtml((r.name || r.whatsapp_name || '').replace(/'/g, '')) + '\')" class="mt-1 px-2 py-0.5 bg-purple-100 text-[#3A056A] rounded text-[10px] font-bold">💬 المحادثة</button></div></td>' +
                     '<td class="p-2 font-mono" dir="ltr">' + (r.phone ? '<a class="text-[#3A056A] underline" target="_blank" href="https://wa.me/' + escHtml(r.phone) + '">+' + escHtml(r.phone) + '</a>' : '<span class="text-gray-400 font-sans" title="واتساب لم يرسل رقم هذا الزائر؛ يمكنك الرد عليه من محادثته">مخفي من واتساب</span>') + '</td>' +
                     '<td class="p-2">' + escHtml([r.business, r.business_type, r.city].filter(Boolean).join(' · ') || '-') + '</td>' +
                     '<td class="p-2">' + escHtml(r.interest || '-') + '</td>' +

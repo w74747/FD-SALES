@@ -1253,6 +1253,29 @@ def save_lid_map(payload: LidMapPayload):
         conn.close()
 
 
+@app.get("/catalog")
+def public_exhibition_catalog():
+    """رابط عام لملف المعرض (بديل عند تعذّر إرساله كملف في واتساب)"""
+    info = exhibition_file_info()
+    if not info:
+        raise HTTPException(status_code=404, detail="Not found")
+    return FileResponse(info["path"], media_type=info["mime"], filename=info["name"],
+                        headers={"Cache-Control": "public, max-age=600"})
+
+
+@app.get("/api/exhibition/contacts/{chat_id}/messages")
+def exhibition_contact_messages(chat_id: str):
+    """محادثة الزائر كاملة: ما كتبه، وما رد به البوت، وردود الفريق اليدوية"""
+    conn = get_db_connection()
+    if not conn:
+        return []
+    try:
+        with conn.cursor() as cur:
+            return visitor_chat.transcript(cur, chat_id)
+    finally:
+        conn.close()
+
+
 @app.get("/api/exhibition/contacts")
 def list_exhibition_contacts():
     conn = get_db_connection()

@@ -47,6 +47,7 @@ COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").strip().lower() != "false"
 # مسارات عامة لا تحتاج جلسة
 PUBLIC_PATHS = {
     "/",
+    "/catalog",  # كتالوج المعرض: رابط بديل يُرسل للزائر إذا تعذّر إرسال الملف نفسه
     "/logo.png",
     "/favicon.png",
     "/healthz",

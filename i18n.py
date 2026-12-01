@@ -134,6 +134,7 @@ M = {
     "reply_in_chat": {"en": "reply from the bot's WhatsApp chat", "ar": "رد من محادثته في واتساب الشركة"},
     "al_visitor": {"en": "📩 *Visitor needs follow-up* — {name}\nPhone: {phone}  ({link})\nBusiness: {business}\nSummary: {summary}\nMessage: {question}\nWhat's needed: {reason}",
                    "ar": "📩 *زائر يحتاج متابعة* — {name}\nالرقم: {phone}  ({link})\nالنشاط: {business}\nالملخص: {summary}\nرسالته: {question}\nالمطلوب: {reason}"},
+    "ex_file_link": {"en": "📎 You can download our catalogue here: {link}", "ar": "📎 يمكنك تحميل الكتالوج من هنا: {link}"},
     "ex_ask_intro": {"en": "Could you kindly share your name and your company's name? 🌷", "ar": "لطفاً، ممكن تعرّفنا باسمك واسم شركتك؟ 🌷"},
 
     # ---------- رسائل البوت في مجموعة العميل ----------

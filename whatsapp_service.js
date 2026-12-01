@@ -132,6 +132,17 @@ function toJid(target) {
   return (digits.includes('-') || digits.replace(/\D/g, '').length > 15) ? `${digits}@g.us` : `${digits}@s.whatsapp.net`;
 }
 
+// الرد على المحادثات ذات المعرّف الداخلي (@lid) يُرسل إلى رقم الهاتف الحقيقي متى عرفناه،
+// حتى تظهر ردود البوت في تطبيق واتساب على الهاتف (الإرسال إلى @lid لا يُزامَن دائماً مع الهاتف)
+function sendJid(target) {
+  const jid = toJid(target);
+  if (jid.endsWith('@lid')) {
+    const phone = lidToPhone.get(jid.split('@')[0]);
+    if (phone) return `${phone}@s.whatsapp.net`;
+  }
+  return jid;
+}
+
 const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
 const ORDER_DOC_TYPES = ['application/pdf', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -171,21 +182,38 @@ function extractQuoted(mMsg) {
 }
 
 // تنفيذ الرسائل التي يطلبها المحرك (سؤال العميل، تنبيه المندوب، أمر التوريد للوجستيك)
+async function sendFileAction(sock, a) {
+  const buf = fs.readFileSync(a.file_path);
+  const mime = a.mimetype || 'application/pdf';
+  const content = mime.startsWith('image/')
+    ? { image: buf, mimetype: mime, caption: a.caption || undefined }
+    : { document: buf, mimetype: mime, fileName: a.file_name || 'FDC_Catalogue.pdf', caption: a.caption || undefined };
+  return sock.sendMessage(sendJid(a.to), content);
+}
+
 async function runActions(sock, actions) {
   for (const a of actions || []) {
     if (!a || !a.to || (!a.text && !a.file_path)) continue;
     try {
       let sent;
       if (a.file_path) {
-        // ملف مرفق (كتالوج PDF أو صورة) مع رسالة الترحيب
+        // ملف مرفق (كتالوج PDF أو صورة): محاولة ثانية بعد تحديث خوادم الوسائط، ثم رابط بديل للتحميل
         if (!fs.existsSync(a.file_path)) continue;
-        const buf = fs.readFileSync(a.file_path);
-        const mime = a.mimetype || 'application/pdf';
-        sent = mime.startsWith('image/')
-          ? await sock.sendMessage(toJid(a.to), { image: buf, mimetype: mime, caption: a.caption || undefined })
-          : await sock.sendMessage(toJid(a.to), { document: buf, mimetype: mime, fileName: a.file_name || 'FDC_Catalogue.pdf', caption: a.caption || undefined });
+        try {
+          sent = await sendFileAction(sock, a);
+        } catch (e1) {
+          console.error('[Operations WA] File send failed, retrying:', e1.message);
+          try { if (sock.refreshMediaConn) await sock.refreshMediaConn(true); } catch (e) {}
+          await new Promise(r => setTimeout(r, 1500));
+          try {
+            sent = await sendFileAction(sock, a);
+          } catch (e2) {
+            console.error('[Operations WA] File send failed twice:', e2.message);
+            if (a.fallback_text) sent = await sock.sendMessage(sendJid(a.to), { text: a.fallback_text });
+          }
+        }
       } else {
-        sent = await sock.sendMessage(toJid(a.to), { text: a.text });
+        sent = await sock.sendMessage(sendJid(a.to), { text: a.text });
       }
       rememberBotMessage(sent);
     } catch (e) {
@@ -250,12 +278,14 @@ async function startOperationsWhatsApp() {
 
       if (connection === 'close') {
         const statusCode = (lastDisconnect?.error)?.output?.statusCode;
-        const isRegistered = Boolean(state?.creds?.registered);
+        // جلسة مربوطة = يوجد حساب في بيانات الدخول (creds.me). ملاحظة: creds.registered يبقى false
+        // دائماً في الربط عبر QR، فلا يصلح دليلاً على صلاحية الجلسة (كان سبب توقف البوت بعد انقطاع عابر)
+        const isRegistered = Boolean(state?.creds?.me?.id);
         consecutiveDisconnects++;
         sessions.operations.connected = false;
         sessions.operations.isStarting = false;
 
-        console.log(`[Operations WA] Closed. Code: ${statusCode}. Registered: ${isRegistered}. Consecutive: ${consecutiveDisconnects}`);
+        console.log(`[Operations WA] Closed. Code: ${statusCode}. Has session: ${isRegistered}. Consecutive: ${consecutiveDisconnects}`);
 
         // 1) تسجيل خروج من الهاتف أو جلسة تالفة: مسح الجلسة وتوليد QR جديد
         if (statusCode === DisconnectReason.loggedOut || statusCode === DisconnectReason.badSession) {

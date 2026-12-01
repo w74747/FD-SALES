@@ -11,6 +11,9 @@ a = psycopg2.connect("postgresql://postgres@/postgres?host=/tmp&port=5433"); a.a
 a.cursor().execute("DROP DATABASE IF EXISTS fdentry"); a.cursor().execute("CREATE DATABASE fdentry"); a.close()
 sys.path.insert(0, REPO)
 spec = importlib.util.spec_from_file_location("m", os.path.join(REPO, "main.py")); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+import order_engine as _oe
+from datetime import datetime as _dt
+_oe.now_local = lambda: _dt(2026, 11, 19, 9, 0, tzinfo=_oe.BUSINESS_TZ)  # الاختبار مكتوب بتواريخ أوائل ديسمبر
 m.start_whatsapp_service = lambda: None
 import ai_client, security
 from fastapi.testclient import TestClient
