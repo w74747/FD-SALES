@@ -223,11 +223,14 @@ def _staff_active(cur, chat_id: str) -> bool:
     return bool(cur.fetchone())
 
 
-def file_action(chat_id: str, file_info: Optional[dict], caption: str = "") -> list:
+def file_action(chat_id: str, file_info: Optional[dict], caption: str = "", lang: str = "ar") -> list:
     if not file_info or not file_info.get("path"):
         return []
+    base = oe.public_base_url()
     return [{"to": chat_id, "file_path": file_info["path"], "mimetype": file_info.get("mime") or "application/pdf",
-             "file_name": file_info.get("name") or "FDC_Catalogue.pdf", "caption": caption}]
+             "file_name": file_info.get("name") or "FDC_Catalogue.pdf", "caption": caption,
+             # إذا تعذّر رفع الملف على خوادم واتساب يُرسل رابط تحميل بدلاً منه
+             "fallback_text": i18n.t("ex_file_link", lang, link=f"{base}/catalog") if base else ""}]
 
 
 def _conversation(cur, chat_id: str, exclude_id: str) -> str:
@@ -274,7 +277,9 @@ async def handle_visitor_message(conn, msg, conf: dict, file_info: Optional[dict
             if greeting:
                 actions.append(oe._action(chat_id, greeting))
                 oe.record_bot_message(cur, chat_id, greeting)
-            actions += file_action(chat_id, file_info)
+            actions += file_action(chat_id, file_info, lang="ar" if i18n.has_arabic(text) or not _LATIN.search(text) else "en")
+            if file_info:
+                oe.record_bot_message(cur, chat_id, f"📎 {file_info.get('name') or 'catalogue'}")
             # سؤال التعارف بعد الترحيب والكتالوج (إذا كانت أول رسالة تحية فقط؛ إن كانت سؤالاً يجيب البوت أولاً ثم يسأل)
             if st["ask_intro"] and TRIVIAL_GREETING_RE.match(text):
                 intro = i18n.t("ex_ask_intro", "ar" if i18n.has_arabic(text) or not _LATIN.search(text) else "en")
@@ -321,7 +326,9 @@ async def handle_visitor_message(conn, msg, conf: dict, file_info: Optional[dict
             actions.append(oe._action(chat_id, reply))
             oe.record_bot_message(cur, chat_id, reply)
             if result.get("send_file") and not greeted_now:
-                actions += file_action(chat_id, file_info)
+                actions += file_action(chat_id, file_info, lang=i18n.norm(result.get("language")))
+                if file_info:
+                    oe.record_bot_message(cur, chat_id, f"📎 {file_info.get('name') or 'catalogue'}")
             lead = result.get("lead") or {}
             if (result.get("summary") or "").strip():
                 cur.execute("UPDATE exhibition_contacts SET summary = %s WHERE chat_id = %s;", (result["summary"].strip()[:1000], chat_id))
@@ -361,6 +368,18 @@ async def handle_visitor_message(conn, msg, conf: dict, file_info: Optional[dict
                     link=f"https://wa.me/{c.get('phone') or phone}" if (c.get("phone") or phone) else i18n.t("reply_in_chat", admin_lang))))
     conn.commit()
     return {"status": "VISITOR_REPLIED" if result else "VISITOR_ESCALATED", "actions": actions}
+
+
+def transcript(cur, chat_id: str, limit: int = 300) -> list:
+    """المحادثة كاملة (الزائر، ردود البوت، ردود الفريق اليدوية) لعرضها في لوحة التحكم"""
+    cur.execute("""SELECT sender_name, is_staff, body, media_type, created_at FROM group_messages
+                   WHERE chat_id = %s ORDER BY created_at, id LIMIT %s;""", (chat_id, limit))
+    out = []
+    for r in cur.fetchall():
+        who = "bot" if (r["is_staff"] and r["sender_name"] == oe.BOT_NAME) else ("staff" if r["is_staff"] else "visitor")
+        out.append({"who": who, "name": r["sender_name"] or "", "text": r["body"] or "", "media": r["media_type"] or "",
+                    "at": r["created_at"].isoformat() if r["created_at"] else ""})
+    return out
 
 
 def list_contacts(cur, limit: int = 500) -> list:

@@ -260,6 +260,17 @@ with TestClient(m.app) as c:
     wb = openpyxl.load_workbook(io.BytesIO(x.content))
     phones = [str(c_.value) for c_ in wb.active["B"]]
     check("Excel export contains the resolved phone numbers", "96893334444" in phones and "96891112222" in phones)
+    # المحادثة كاملة في اللوحة + رابط بديل للكتالوج
+    msgs = c.get("/api/exhibition/contacts/" + V + "/messages").json()
+    whos = [m["who"] for m in msgs]
+    check("conversation viewer: visitor, bot and staff messages in order", whos[:3] == ["visitor", "bot", "bot"] and "staff" in whos and "visitor" in whos)
+    check("conversation shows the greeting, the file and the bot's answers",
+          any("Welcome to FDC" in m["text"] for m in msgs) and any(m["text"].startswith("📎") for m in msgs) and any("1.900" in m["text"] for m in msgs))
+    r = wh(c, "96877300001@s.whatsapp.net", "F", "Hi", "C1", phone="+96877300001")
+    fa = files_to(r, "96877300001@s.whatsapp.net")
+    check("file action carries a download-link fallback", fa and "/catalog" in fa[0]["fallback_text"])
+    pub = TestClient(m.app).get("/catalog")
+    check("catalogue link is public and serves the file", pub.status_code == 200 and pub.content.startswith(b"%PDF"))
     check("prompt asks for Modern Standard Arabic, not dialect", "Modern Standard Arabic" in visitor_chat.VISITOR_SYSTEM and "وش" in visitor_chat.VISITOR_SYSTEM)
 
     # الترحيب بلغة الزائر
