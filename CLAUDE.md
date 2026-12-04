@@ -95,6 +95,9 @@ Plus product catalogue, customer pricing, and management reports.
 - Approved orders reach logistics as ONE digest (customer, order no., delivery, status + delivery-plan
   note) at set times (default 16:00 Muscat) or "send now"; by WhatsApp and/or email
   (`logistics_emails`: HTML + details + Excel). `logistics_mode=immediate` restores per-order messages.
+  WhatsApp digest is followed by a tidy internal PDF (`logistics_pdf.py`, WeasyPrint + report fonts;
+  setting `logistics_pdf`, default on; preview at `/api/orders/logistics-digest.pdf`). Docker needs
+  libpango/libharfbuzz-subset; pydyf pinned to 0.10.0 for WeasyPrint 62.
 - Silent groups (`group_silent`, default ON): the bot never writes in customer groups. Unsure orders /
   unknown branches go to data entry with "⚠️ Please check" + the customer's own words; unknown branch
   names are passed through, not auto-registered. Complaints/inquiries alert rep/admin only.

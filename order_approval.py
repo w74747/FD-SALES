@@ -14,6 +14,7 @@
 """
 import json
 import logging
+import os
 import re
 from typing import Optional
 
@@ -384,6 +385,11 @@ def send_digest(cur, logistics_target: str) -> list:
     text, items = build_digest(cur, lang)
     if text and emails:
         mailer.queue(cur, emails, *digest_email([i for i in items if i["state"]], lang))
+    if text and logistics_target and oe.get_setting(cur, "logistics_pdf", "true") != "false":
+        # ملف PDF مرتب للاستخدام الداخلي يُرفق بعد رسالة الملخص
+        pdf_action = digest_pdf_action(cur, [i for i in items if i["state"]], lang, logistics_target)
+    else:
+        pdf_action = None
     if not logistics_target:
         text = ""
     for i in items:
@@ -391,7 +397,34 @@ def send_digest(cur, logistics_target: str) -> list:
                     (json.dumps(i["lines"] or []), i["batch_id"]))
         cur.execute("""UPDATE order_submissions SET logistics_sent_at = NOW()
                        WHERE batch_id = %s AND status = 'approved' AND logistics_sent_at IS NULL;""", (i["batch_id"],))
-    return [oe._action(logistics_target, text)] if text else []
+    actions = [oe._action(logistics_target, text)] if text else []
+    if text and pdf_action:
+        actions.append(pdf_action)
+    return actions
+
+
+DIGEST_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads", "digests")
+
+
+def digest_pdf_bytes(cur, items: list, lang: str) -> bytes:
+    import logistics_pdf
+    totals = {i["batch_id"]: oe.lines_totals(cur, i["lines"] or []) for i in items if i["lines"]}
+    return logistics_pdf.build_pdf(items, lang, i18n.t("dg_footer", lang), totals, oe.now_local().replace(tzinfo=None))
+
+
+def digest_pdf_action(cur, items: list, lang: str, target: str) -> Optional[dict]:
+    """يبني ملف PDF للملخص ويحفظه مؤقتاً على القرص لإرساله؛ أي خطأ هنا لا يمنع إرسال الرسالة النصية"""
+    try:
+        data = digest_pdf_bytes(cur, items, lang)
+        os.makedirs(DIGEST_DIR, exist_ok=True)
+        name = f"FDC_Approved_Orders_{oe.now_local().strftime('%Y-%m-%d_%H%M')}.pdf"
+        path = os.path.join(DIGEST_DIR, name)
+        with open(path, "wb") as f:
+            f.write(data)
+        return {"to": target, "file_path": path, "mimetype": "application/pdf", "file_name": name}
+    except Exception as e:
+        logger.error(f"Digest PDF failed: {e}")
+        return None
 
 
 # ======================= 4) البريد الإلكتروني (Microsoft 365) =======================

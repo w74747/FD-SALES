@@ -22,6 +22,9 @@ from fastapi.testclient import TestClient
 sent = []
 async def fake_send(to, text): sent.append({"to": to, "text": text}); return True
 m.send_whatsapp_direct = fake_send
+DOCS = []
+async def fake_doc(to, caption, data, name): DOCS.append({"to": to, "data": data, "name": name}); return True
+m.send_whatsapp_document = fake_doc
 MAILS, MAIL_FAIL = [], {"n": 0}
 async def fake_mail(recipients, subject, html, attachments=None):
     if MAIL_FAIL["n"] > 0:
@@ -107,8 +110,16 @@ with TestClient(m.app) as c:
     subs = sorted(c.get("/api/orders/submissions").json(), key=lambda x: x["id"])
     for i, sb in enumerate(subs):
         wh(c, DE, "Data Entry", f"BKLSO-2026010{i} approved", f"D{i}", quoted_message_id="q", quoted_text=f"Ref: FD-{sb['id']}")
-    MAILS.clear(); sent.clear()
+    pv = c.get("/api/orders/logistics-digest.pdf")
+    check("PDF preview of the coming digest", pv.status_code == 200 and pv.content.startswith(b"%PDF") and len(pv.content) > 20000)
+    check("digest settings report PDF on by default", c.get("/api/orders/logistics-digest").json()["pdf"] is True)
+    MAILS.clear(); sent.clear(); DOCS.clear()
     r = c.post("/api/orders/logistics-digest/send").json()
+    check("logistics WhatsApp gets the summary text THEN a PDF file", any(x["to"] == LOG for x in sent)
+          and DOCS and DOCS[0]["to"] == LOG and DOCS[0]["data"].startswith(b"%PDF") and DOCS[0]["name"].startswith("FDC_Approved_Orders_"))
+    import pypdf
+    txt = "".join(p_.extract_text() for p_ in pypdf.PdfReader(io.BytesIO(DOCS[0]["data"])).pages)
+    check("PDF contains customer, order numbers and order lines", "Kucu" in txt and "BKLSO-20260100" in txt and "Brioche Bun" in txt and "Al Mouj" in txt)
     lm = [x for x in MAILS if "logistics@food.om" in x["to"]]
     check("digest 'send now' -> WhatsApp summary AND one email to both logistics addresses",
           r["status"] == "SENT" and any(x["to"] == LOG for x in sent) and len(lm) == 1 and lm[0]["to"] == ["logistics@food.om", "planner@food.om"])
@@ -119,6 +130,16 @@ with TestClient(m.app) as c:
     wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(att["b64"])))
     rows = list(wb.active.iter_rows(values_only=True))
     check("Excel attachment with one row per order line", att["name"].endswith(".xlsx") and rows[0][0] == "Customer" and len(rows) == 1 + len(subs))
+    # PDF can be switched off
+    c.post("/api/orders/logistics-digest/settings", json={"mode": "digest", "times": "16:00", "pdf": False})
+    SCRIPT["4 ctn muscat"] = order(4, "KUCU MUSCAT", "muscat", date="2026-12-13")
+    wh(c, G, "Kucu", "4 ctn muscat", "S7")
+    sb = max(c.get("/api/orders/submissions").json(), key=lambda x: x["id"])
+    wh(c, DE, "Data Entry", "BKLSO-20260150 approved", "D8", quoted_message_id="q", quoted_text=f"Ref: FD-{sb['id']}")
+    DOCS.clear(); sent.clear()
+    c.post("/api/orders/logistics-digest/send")
+    check("PDF switched off -> text summary only", any(x["to"] == LOG for x in sent) and not DOCS)
+    c.post("/api/orders/logistics-digest/settings", json={"mode": "digest", "times": "16:00", "pdf": True})
     # email-only logistics (no WhatsApp target)
     conn = m.get_db_connection(); cur = conn.cursor()
     cur.execute("UPDATE system_config SET key_value = '' WHERE key_name = 'logistics_group_id'"); conn.commit(); conn.close()

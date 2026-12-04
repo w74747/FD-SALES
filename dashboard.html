@@ -704,10 +704,12 @@
                             <input id="digest-times" dir="ltr" placeholder="12:00, 16:00" class="flex-1 min-w-0 p-2 border rounded-lg text-xs font-mono" title="مواعيد الإرسال بتوقيت مسقط">
                             <button onclick="saveDigestSettings()" class="px-3 py-1.5 bg-[#3A056A] text-white font-bold rounded-lg text-xs">حفظ</button>
                         </div>
+                        <label class="flex items-center gap-1.5 text-[11px] font-bold text-[#3A056A]"><input type="checkbox" id="digest-pdf" onchange="saveDigestSettings(true)" class="accent-[#3A056A]"> إرفاق ملف PDF مرتب مع الملخص (جدول الطلبات + تفاصيل كل طلب)</label>
                         <div class="flex justify-between items-center gap-2">
                             <div id="digest-status" class="text-[11px] text-gray-600"></div>
                             <div class="flex gap-1.5 flex-shrink-0">
                                 <button onclick="previewDigest()" class="px-3 py-1.5 bg-purple-100 text-[#3A056A] font-bold rounded-lg text-xs">معاينة</button>
+                                <button onclick="previewDigestPdf()" class="px-3 py-1.5 bg-purple-100 text-[#3A056A] font-bold rounded-lg text-xs">معاينة PDF</button>
                                 <button onclick="sendDigestNow()" class="px-3 py-1.5 bg-emerald-700 text-white font-bold rounded-lg text-xs">إرسال الآن</button>
                             </div>
                         </div>
@@ -2422,18 +2424,26 @@
                 const d = await (await fetch('/api/orders/logistics-digest')).json();
                 document.getElementById('digest-mode').value = d.mode || 'digest';
                 document.getElementById('digest-times').value = d.times || '';
+                document.getElementById('digest-pdf').checked = d.pdf !== false;
                 document.getElementById('digest-status').textContent = d.mode === 'immediate' ? 'كل طلب معتمد يُرسل فوراً'
                     : ('بانتظار الملخص: ' + (d.pending || 0) + ' طلب · الموعد القادم ' + (d.next || '—'));
                 return d;
             } catch (e) { return {}; }
         };
-        window.saveDigestSettings = async function() {
+        window.saveDigestSettings = async function(silent) {
             const res = await fetch('/api/orders/logistics-digest/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ mode: document.getElementById('digest-mode').value, times: document.getElementById('digest-times').value }) });
+                body: JSON.stringify({ mode: document.getElementById('digest-mode').value, times: document.getElementById('digest-times').value,
+                                       pdf: document.getElementById('digest-pdf').checked }) });
             const d = await res.json().catch(() => ({}));
             if (!res.ok) return alert(d.detail || 'تعذر الحفظ');
             await loadDigest();
-            alert('تم الحفظ ✓');
+            if (!silent) alert('تم الحفظ ✓');
+        };
+        window.previewDigestPdf = async function() {
+            const res = await fetch('/api/orders/logistics-digest.pdf');
+            if (!res.ok) { const d = await res.json().catch(() => ({})); return alert(d.detail || 'تعذر إنشاء الملف'); }
+            const url = URL.createObjectURL(await res.blob());
+            window.open(url, '_blank');
         };
         window.previewDigest = async function() {
             const d = await loadDigest();
