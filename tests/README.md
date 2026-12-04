@@ -16,6 +16,7 @@ Run from this folder (the first argument is the repo root):
     python3 -I test_reports.py .. <Assortment.xlsx> /tmp/report.html
     python3 -I test_data_entry.py ..
     python3 -I test_exhibition_flow.py ..
+    python3 -I test_silent_and_email.py ..
     python3 -I test_fdsales.py .. <checkout of the pre-PR#1 code>   # compares against the old version
 
 `test_branch_import.py` (repo root) is DB-free and runs with pytest.
