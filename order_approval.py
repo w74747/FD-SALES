@@ -387,7 +387,7 @@ def send_digest(cur, logistics_target: str) -> list:
         mailer.queue(cur, emails, *digest_email([i for i in items if i["state"]], lang))
     if text and logistics_target and oe.get_setting(cur, "logistics_pdf", "true") != "false":
         # ملف PDF مرتب للاستخدام الداخلي يُرفق بعد رسالة الملخص
-        pdf_action = digest_pdf_action(cur, [i for i in items if i["state"]], lang, logistics_target)
+        pdf_action = digest_pdf_action(cur, [i for i in items if i["state"]], pdf_language(cur), logistics_target)
     else:
         pdf_action = None
     if not logistics_target:
@@ -404,6 +404,11 @@ def send_digest(cur, logistics_target: str) -> list:
 
 
 DIGEST_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads", "digests")
+
+
+def pdf_language(cur) -> str:
+    """لغة ملف PDF للوجستيك: الإنجليزية افتراضياً (مستقلة عن لغة رسائل الواتساب)"""
+    return "ar" if oe.get_setting(cur, "logistics_pdf_language", "en") == "ar" else "en"
 
 
 def digest_pdf_bytes(cur, items: list, lang: str) -> bytes:

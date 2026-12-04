@@ -112,7 +112,8 @@ with TestClient(m.app) as c:
         wh(c, DE, "Data Entry", f"BKLSO-2026010{i} approved", f"D{i}", quoted_message_id="q", quoted_text=f"Ref: FD-{sb['id']}")
     pv = c.get("/api/orders/logistics-digest.pdf")
     check("PDF preview of the coming digest", pv.status_code == 200 and pv.content.startswith(b"%PDF") and len(pv.content) > 20000)
-    check("digest settings report PDF on by default", c.get("/api/orders/logistics-digest").json()["pdf"] is True)
+    dg = c.get("/api/orders/logistics-digest").json()
+    check("digest settings: PDF on and in English by default", dg["pdf"] is True and dg["pdf_language"] == "en")
     MAILS.clear(); sent.clear(); DOCS.clear()
     r = c.post("/api/orders/logistics-digest/send").json()
     check("logistics WhatsApp gets the summary text THEN a PDF file", any(x["to"] == LOG for x in sent)
@@ -120,6 +121,9 @@ with TestClient(m.app) as c:
     import pypdf
     txt = "".join(p_.extract_text() for p_ in pypdf.PdfReader(io.BytesIO(DOCS[0]["data"])).pages)
     check("PDF contains customer, order numbers and order lines", "Kucu" in txt and "BKLSO-20260100" in txt and "Brioche Bun" in txt and "Al Mouj" in txt)
+    pages = pypdf.PdfReader(io.BytesIO(DOCS[0]["data"])).pages
+    check("PDF: summary on page 1, then one page per customer", len(pages) == 2 and "Summary" in pages[0].extract_text()
+          and "Approved Orders" in pages[0].extract_text() and "Kucu" in pages[1].extract_text() and "Brioche Bun" not in pages[0].extract_text())
     lm = [x for x in MAILS if "logistics@food.om" in x["to"]]
     check("digest 'send now' -> WhatsApp summary AND one email to both logistics addresses",
           r["status"] == "SENT" and any(x["to"] == LOG for x in sent) and len(lm) == 1 and lm[0]["to"] == ["logistics@food.om", "planner@food.om"])

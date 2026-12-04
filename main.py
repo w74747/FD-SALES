@@ -1722,6 +1722,7 @@ class DigestSettingsPayload(BaseModel):
     mode: str = "digest"
     times: str = "16:00"
     pdf: Optional[bool] = None
+    pdf_language: Optional[str] = None
 
 
 @app.get("/api/orders/logistics-digest")
@@ -1735,6 +1736,7 @@ def get_logistics_digest():
             text, items = order_approval.build_digest(cur, order_engine.logistics_language(cur))
             return {"mode": order_engine.logistics_mode(cur), "times": ", ".join(order_engine.digest_times(cur)),
                     "pdf": order_engine.get_setting(cur, "logistics_pdf", "true") != "false",
+                    "pdf_language": order_approval.pdf_language(cur),
                     "next": order_engine.next_digest_label(cur), "pending": len([i for i in items if i["state"]]),
                     "preview": text}
     finally:
@@ -1749,7 +1751,7 @@ def preview_logistics_digest_pdf():
         raise HTTPException(status_code=500, detail="Database unreachable")
     try:
         with conn.cursor() as cur:
-            lang = order_engine.logistics_language(cur)
+            lang = order_approval.pdf_language(cur)
             items = [i for i in order_approval.digest_items(cur) if i["state"]]
             if not items:
                 raise HTTPException(status_code=404, detail="لا توجد طلبات معتمدة جديدة لعرضها")
@@ -1771,6 +1773,8 @@ def save_logistics_digest_settings(payload: DigestSettingsPayload):
             pairs = [("logistics_mode", mode), ("logistics_digest_times", payload.times.strip())]
             if payload.pdf is not None:
                 pairs.append(("logistics_pdf", "true" if payload.pdf else "false"))
+            if payload.pdf_language:
+                pairs.append(("logistics_pdf_language", "ar" if payload.pdf_language == "ar" else "en"))
             for k, v in pairs:
                 cur.execute("""INSERT INTO system_config (key_name, key_value) VALUES (%s, %s)
                                ON CONFLICT (key_name) DO UPDATE SET key_value = EXCLUDED.key_value;""", (k, v))
