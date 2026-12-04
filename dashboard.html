@@ -663,6 +663,38 @@
                         </div>
                     </div>
 
+                    <!-- الوضع الصامت في مجموعات العملاء -->
+                    <div class="p-3.5 bg-gray-50 border border-purple-200 rounded-xl">
+                        <label class="flex items-start gap-2 cursor-pointer">
+                            <input type="checkbox" id="group-silent-toggle" onchange="saveGroupSilent()" class="mt-0.5 accent-[#3A056A]">
+                            <span>
+                                <span class="font-bold text-xs text-[#3A056A] block">الوضع الصامت: البوت لا يكتب في مجموعات العملاء</span>
+                                <span class="text-[10px] text-gray-500 block">لا أسئلة تأكيد ولا ردود في المجموعات. الطلب الذي فيه غموض (فرع غير معروف، أو البوت غير متأكد) يُرسل لموظف الإدخال مع «⚠️ يرجى المراجعة» ونص رسالة العميل. الشكاوى والاستفسارات تصل للمندوب أو لك فقط. التذكير بالطلبات يبقى حسب إعداد كل عميل.</span>
+                            </span>
+                        </label>
+                    </div>
+
+                    <!-- البريد الإلكتروني (Microsoft 365) -->
+                    <div class="p-3.5 bg-gray-50 border border-purple-200 rounded-xl space-y-2">
+                        <div class="flex justify-between items-center gap-2">
+                            <div class="font-bold text-xs text-[#3A056A]">البريد الإلكتروني (Microsoft 365):</div>
+                            <div id="email-method" class="text-[10px] font-bold"></div>
+                        </div>
+                        <div class="text-[10px] text-gray-500">ملخص الطلبات المعتمدة يُرسل للوجستيك بالبريد أيضاً (جدول + تفاصيل + ملف Excel)، ونسخة من كل طلب لموظف الإدخال. افصل بين العناوين بفاصلة.</div>
+                        <label class="block text-[11px] font-bold text-gray-600">بريد اللوجستيك (ملخص الطلبات المعتمدة):</label>
+                        <input id="logistics-emails" dir="ltr" placeholder="logistics@food.om, planner@food.om" class="w-full p-2 border rounded-lg text-xs font-mono">
+                        <label class="block text-[11px] font-bold text-gray-600">بريد إدخال البيانات (نسخة من كل طلب — اختياري):</label>
+                        <input id="data-entry-emails" dir="ltr" placeholder="dataentry@food.om" class="w-full p-2 border rounded-lg text-xs font-mono">
+                        <div class="flex justify-between items-center gap-2">
+                            <div class="flex gap-1.5 items-center">
+                                <input id="email-test-to" dir="ltr" placeholder="your@email" class="w-40 p-1.5 border rounded-lg text-xs font-mono">
+                                <button onclick="sendTestEmail()" class="px-3 py-1.5 bg-purple-100 text-[#3A056A] font-bold rounded-lg text-xs">رسالة تجريبية</button>
+                            </div>
+                            <button onclick="saveEmailSettings()" class="px-3.5 py-1.5 bg-[#3A056A] text-white font-bold rounded-lg text-xs">حفظ</button>
+                        </div>
+                        <div id="email-status" class="text-[10px] text-gray-500"></div>
+                    </div>
+
                     <!-- ملخص الطلبات المعتمدة للوجستيك -->
                     <div class="p-3.5 bg-gray-50 border border-purple-200 rounded-xl space-y-2">
                         <div class="font-bold text-xs text-[#3A056A]">إرسال الطلبات المعتمدة للوجستيك:</div>
@@ -2418,14 +2450,52 @@
             loadDigest();
         };
 
+        window.saveGroupSilent = async function() {
+            const res = await fetch('/api/system/order-routing', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ data_entry_target: document.getElementById('data-entry-input').value.trim(),
+                                       group_silent: document.getElementById('group-silent-toggle').checked }) });
+            if (!res.ok) { const d = await res.json().catch(() => ({})); alert(d.detail || 'تعذر الحفظ'); }
+        };
+
+        window.loadEmailSettings = async function() {
+            try {
+                const d = await (await fetch('/api/system/email-settings')).json();
+                document.getElementById('logistics-emails').value = d.logistics_emails || '';
+                document.getElementById('data-entry-emails').value = d.data_entry_emails || '';
+                const m = document.getElementById('email-method');
+                m.textContent = d.method === 'graph' ? '✓ Microsoft Graph — ' + (d.sender || '') : d.method === 'smtp' ? '✓ SMTP — ' + (d.sender || '') : '✗ غير مضبوط في Railway';
+                m.className = 'text-[10px] font-bold ' + (d.method ? 'text-green-700' : 'text-red-600');
+                document.getElementById('email-status').textContent = (d.queued || d.failed)
+                    ? ('بانتظار الإرسال: ' + (d.queued || 0) + ' · فشل: ' + (d.failed || 0) + (d.last_error ? ' · آخر خطأ: ' + d.last_error : '')) : '';
+            } catch (e) {}
+        };
+        window.saveEmailSettings = async function() {
+            const res = await fetch('/api/system/email-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ logistics_emails: document.getElementById('logistics-emails').value,
+                                       data_entry_emails: document.getElementById('data-entry-emails').value }) });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) return alert(d.detail || 'تعذر الحفظ');
+            await loadEmailSettings();
+            alert('تم الحفظ ✓');
+        };
+        window.sendTestEmail = async function() {
+            const res = await fetch('/api/system/email-test', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ to: document.getElementById('email-test-to').value }) });
+            const d = await res.json().catch(() => ({}));
+            alert(res.ok ? 'أُرسلت رسالة تجريبية ✓ تحقق من صندوق الوارد' : (d.detail || 'فشل الإرسال'));
+        };
+
         window.loadOrderRouting = async function() {
             loadDigest();
+            loadEmailSettings();
             try {
                 const d = await (await fetch('/api/system/order-routing')).json();
                 const el = document.getElementById('data-entry-input');
                 if (el) el.value = d.data_entry_target || '';
                 const lg = document.getElementById('data-entry-language');
                 if (lg) lg.value = d.data_entry_language || 'en';
+                const silent = document.getElementById('group-silent-toggle');
+                if (silent) silent.checked = d.group_silent !== false;
                 const eff = document.getElementById('data-entry-effective');
                 if (eff) {
                     eff.textContent = d.data_entry_target ? ('مفعّل: ' + d.data_entry_target) : 'غير مفعّل — الطلبات تذهب للوجستيك مباشرة';

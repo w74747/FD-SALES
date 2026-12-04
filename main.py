@@ -39,6 +39,7 @@ import ai_client
 import order_engine
 import order_approval
 import visitor_chat
+import mailer
 import i18n
 import knowledge
 import direct_chat
@@ -792,6 +793,7 @@ def init_database():
     catalog.init_schema(run_isolated_ddl)
     reports.init_schema(run_isolated_ddl)
     visitor_chat.init_schema(run_isolated_ddl)
+    mailer.init_schema(run_isolated_ddl)
     run_isolated_ddl("""
         CREATE TABLE IF NOT EXISTS stored_files (
             file_key VARCHAR(100) PRIMARY KEY,
@@ -1647,6 +1649,7 @@ async def reject_pending_order(pending_id: int):
 class OrderRoutingPayload(BaseModel):
     data_entry_target: str = ""
     data_entry_language: Optional[str] = None
+    group_silent: Optional[bool] = None
 
 
 class SubmissionDecisionPayload(BaseModel):
@@ -1680,6 +1683,7 @@ def get_order_routing():
         with conn.cursor() as cur:
             return {"data_entry_target": order_engine.data_entry_target(cur),
                     "data_entry_language": order_engine.data_entry_language(cur),
+                    "group_silent": order_engine.group_silent(cur),
                     "logistics_target": _current_logistics_target(cur)}
     finally:
         conn.close()
@@ -1697,6 +1701,10 @@ def save_order_routing(payload: OrderRoutingPayload):
                 INSERT INTO system_config (key_name, key_value) VALUES ('data_entry_target', %s)
                 ON CONFLICT (key_name) DO UPDATE SET key_value = EXCLUDED.key_value;
             """, (target,))
+            if payload.group_silent is not None:
+                cur.execute("""INSERT INTO system_config (key_name, key_value) VALUES ('group_silent', %s)
+                               ON CONFLICT (key_name) DO UPDATE SET key_value = EXCLUDED.key_value;""",
+                            ("true" if payload.group_silent else "false",))
             if payload.data_entry_language:
                 cur.execute("""INSERT INTO system_config (key_name, key_value) VALUES ('data_entry_language', %s)
                                ON CONFLICT (key_name) DO UPDATE SET key_value = EXCLUDED.key_value;""",
@@ -1756,14 +1764,89 @@ async def send_logistics_digest_now():
     try:
         with conn.cursor() as cur:
             target = _current_logistics_target(cur)
-            if not target:
-                raise HTTPException(status_code=400, detail="حدد وجهة اللوجستيك أولاً")
+            emails = mailer.parse_recipients(order_engine.get_setting(cur, "logistics_emails"))
+            if not target and not emails:
+                raise HTTPException(status_code=400, detail="حدد وجهة اللوجستيك (واتساب أو بريد) أولاً")
+            cur.execute("SELECT COALESCE(MAX(id), 0) AS m FROM email_outbox;")
+            before = cur.fetchone()["m"]
             actions = order_approval.send_digest(cur, target)
+            cur.execute("SELECT COUNT(*) AS n FROM email_outbox WHERE id > %s;", (before,))
+            queued_mail = cur.fetchone()["n"]
         conn.commit()
     finally:
         conn.close()
     await dispatch_actions(actions)
-    return {"status": "SENT" if actions else "NOTHING_TO_SEND"}
+    if queued_mail:
+        await mailer.flush(get_db_connection)
+    return {"status": "SENT" if (actions or queued_mail) else "NOTHING_TO_SEND"}
+
+
+class EmailSettingsPayload(BaseModel):
+    data_entry_emails: str = ""
+    logistics_emails: str = ""
+
+
+class EmailTestPayload(BaseModel):
+    to: str
+
+
+@app.get("/api/system/email-settings")
+def get_email_settings():
+    conn = get_db_connection()
+    if not conn:
+        return {}
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT COUNT(*) FILTER (WHERE status = 'queued') AS queued,
+                                  COUNT(*) FILTER (WHERE status = 'failed') AS failed FROM email_outbox;""")
+            q = dict(cur.fetchone())
+            cur.execute("SELECT last_error FROM email_outbox WHERE last_error <> '' ORDER BY id DESC LIMIT 1;")
+            err = cur.fetchone()
+            return {"method": mailer.method(), "sender": os.getenv("MS_SENDER_EMAIL") or os.getenv("SMTP_FROM") or os.getenv("SMTP_USER") or "",
+                    "data_entry_emails": order_engine.get_setting(cur, "data_entry_emails"),
+                    "logistics_emails": order_engine.get_setting(cur, "logistics_emails"),
+                    "queued": q["queued"], "failed": q["failed"], "last_error": (err or {}).get("last_error", "")}
+    finally:
+        conn.close()
+
+
+@app.post("/api/system/email-settings")
+def save_email_settings(payload: EmailSettingsPayload):
+    values = {}
+    for key in ("data_entry_emails", "logistics_emails"):
+        raw = getattr(payload, key)
+        parsed = mailer.parse_recipients(raw)
+        bad = [x for x in re.split(r"[,;\s]+", raw or "") if x.strip() and not mailer.EMAIL_RE.match(x.strip())]
+        if bad:
+            raise HTTPException(status_code=400, detail=f"عنوان بريد غير صحيح: {bad[0]}")
+        values[key] = ", ".join(parsed)
+    conn = get_db_connection()
+    if not conn:
+        raise HTTPException(status_code=500, detail="Database unreachable")
+    try:
+        with conn.cursor() as cur:
+            for k, v in values.items():
+                cur.execute("""INSERT INTO system_config (key_name, key_value) VALUES (%s, %s)
+                               ON CONFLICT (key_name) DO UPDATE SET key_value = EXCLUDED.key_value;""", (k, v))
+        conn.commit()
+        return {"status": "SUCCESS", **values}
+    finally:
+        conn.close()
+
+
+@app.post("/api/system/email-test")
+async def send_test_email(payload: EmailTestPayload):
+    to = mailer.parse_recipients(payload.to)
+    if not to:
+        raise HTTPException(status_code=400, detail="أدخل عنوان بريد صحيحاً")
+    if not mailer.is_configured():
+        raise HTTPException(status_code=400, detail="البريد غير مضبوط بعد: أضف متغيرات MS_* (أو SMTP_*) في Railway")
+    try:
+        await mailer.send_now(to, "FD-Sales — test email / رسالة تجريبية",
+                              mailer.wrap_html("FD-Sales", "<p>✅ Email is working. / البريد يعمل بنجاح.</p>", False))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"فشل الإرسال: {str(e)[:300]}")
+    return {"status": "SENT", "method": mailer.method()}
 
 
 @app.get("/api/orders/submissions")
@@ -2463,6 +2546,7 @@ async def order_scheduler_loop():
                     conn.close()
                 await dispatch_actions(actions)
                 await retry_failed_ai_messages()
+                await mailer.flush(get_db_connection)
             await run_scheduled_reports()
         except asyncio.CancelledError:
             raise

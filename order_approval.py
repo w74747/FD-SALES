@@ -18,6 +18,7 @@ import re
 from typing import Optional
 
 import i18n
+import mailer
 import order_engine as oe
 
 logger = logging.getLogger("fd-sales.order-approval")
@@ -97,12 +98,17 @@ def submit_change(cur, customer: dict, change: dict, entry_target: str, logistic
     extra = [i18n.t("for_entry", elang, kind=_kind(kind, elang))]
     if batch["erp_order_no"]:
         extra.append(i18n.t("order_no", elang, no=batch["erp_order_no"]))
+    extra += oe.review_lines(change.get("review"), elang)
     text = oe.format_logistics_message(customer, dict(change, snapshot=entry), ref=f"FD-{sid}", extra_lines=extra,
                                        footer=_instructions(kind, elang), lang=elang, cancel_note="cancel_note_entry")
     cur.execute("UPDATE order_submissions SET entry_message = %s WHERE id = %s;", (text, sid))
     cur.execute("UPDATE order_batches SET entry_snapshot = %s::jsonb, updated_at = NOW() WHERE id = %s;",
                 (json.dumps(after), change["batch_id"]))
     actions = [oe._action(entry_target, text)]
+    entry_emails = mailer.parse_recipients(oe.get_setting(cur, "data_entry_emails"))
+    if entry_emails:
+        # نسخة بالبريد لموظف الإدخال (الاعتماد يبقى بالرد في الواتساب أو من لوحة التحكم)
+        mailer.queue(cur, entry_emails, *order_email(customer, change, kind, sid, batch["erp_order_no"], elang))
 
     # إلغاء طلب وصل اللوجستيك: إيقاف التجهيز فوراً دون انتظار إدخال البيانات
     dispatched = batch["dispatched_snapshot"] or []
@@ -368,13 +374,88 @@ def build_digest(cur, lang: str) -> tuple:
 
 
 def send_digest(cur, logistics_target: str) -> list:
-    """يبني الملخص، ويسجّل ما أُبلغ للوجستيك (لقطة الطلب) حتى لا يتكرر في الملخص التالي"""
-    if not logistics_target:
+    """
+    يبني الملخص ويرسله للوجستيك بالواتساب و/أو البريد، ويسجّل ما أُبلغ (لقطة الطلب) حتى لا يتكرر في الملخص التالي.
+    """
+    emails = mailer.parse_recipients(oe.get_setting(cur, "logistics_emails"))
+    if not logistics_target and not emails:
         return []
-    text, items = build_digest(cur, oe.logistics_language(cur))
+    lang = oe.logistics_language(cur)
+    text, items = build_digest(cur, lang)
+    if text and emails:
+        mailer.queue(cur, emails, *digest_email([i for i in items if i["state"]], lang))
+    if not logistics_target:
+        text = ""
     for i in items:
         cur.execute("UPDATE order_batches SET dispatched_snapshot = %s::jsonb, updated_at = NOW() WHERE id = %s;",
                     (json.dumps(i["lines"] or []), i["batch_id"]))
         cur.execute("""UPDATE order_submissions SET logistics_sent_at = NOW()
                        WHERE batch_id = %s AND status = 'approved' AND logistics_sent_at IS NULL;""", (i["batch_id"],))
     return [oe._action(logistics_target, text)] if text else []
+
+
+# ======================= 4) البريد الإلكتروني (Microsoft 365) =======================
+
+def _lines_table(lines: list, rtl: bool) -> str:
+    head = ("الفرع", "الصنف", "الكمية") if rtl else ("Branch", "Product", "Quantity")
+    th = "".join(f'<th style="background:#f1ecf8;padding:6px 8px;border:1px solid #e3dcef;">{h}</th>' for h in head)
+    rows = "".join(
+        f'<tr><td style="padding:6px 8px;border:1px solid #eee;">{mailer.esc(l["branch"])}</td>'
+        f'<td style="padding:6px 8px;border:1px solid #eee;" dir="ltr">{mailer.esc(l["product"])}</td>'
+        f'<td style="padding:6px 8px;border:1px solid #eee;" dir="ltr">{oe._qty(l["quantity"])} {mailer.esc(l["unit"])}</td></tr>'
+        for l in lines or [])
+    return f'<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;font-size:13px;"><tr>{th}</tr>{rows}</table>'
+
+
+def order_email(customer: dict, change: dict, kind: str, sid: int, erp: str, lang: str) -> tuple:
+    """(الموضوع، HTML) لنسخة الطلب المرسلة لموظف الإدخال"""
+    rtl = lang == "ar"
+    name = customer["company_name"] + (f" ({customer['brand_name']})" if customer.get("brand_name") else "")
+    T = lambda key, **kw: i18n.t(key, lang, **kw)
+    subject = f"FD-{sid} | {_kind(kind, lang)} | {name} | {i18n.fmt_date(change['delivery_date'], lang)}"
+    review = "".join(f'<p style="background:#fff4e0;border-right:3px solid #e89b16;padding:8px 10px;margin:10px 0;">{mailer.esc(x)}</p>'
+                     for x in oe.review_lines(change.get("review"), lang))
+    body = (f"<p><b>{mailer.esc(name)}</b><br>{mailer.esc(T('delivery'))} {mailer.esc(i18n.fmt_date(change['delivery_date'], lang))}"
+            + (f"<br>{mailer.esc(T('order_no', no=erp))}" if erp else "") + "</p>" + review
+            + (_lines_table(change["after"], rtl) if change["after"] else f"<p>{mailer.esc(T('cancel_note_entry'))}</p>")
+            + f'<p style="color:#6b5f80;font-size:12px;margin-top:14px;">{mailer.esc(T("ref"))} FD-{sid} — {mailer.esc(T("em_entry_hint"))}</p>')
+    return subject.replace("*", ""), mailer.wrap_html(subject.replace("*", ""), body.replace("*", ""), rtl)
+
+
+def digest_email(items: list, lang: str) -> tuple:
+    """(الموضوع، HTML، مرفقات) لملخص الطلبات المعتمدة: جدول مختصر + تفاصيل كل طلب + ملف Excel"""
+    import io
+    import openpyxl
+    rtl = lang == "ar"
+    T = lambda key, **kw: i18n.t(key, lang, **kw)
+    today = i18n.fmt_date(oe.now_local().date(), lang)
+    subject = T("dg_title", date=today).replace("*", "").replace("✅ ", "") + f" ({len(items)})"
+    head = ("#", "العميل", "رقم الطلب", "التسليم", "الحالة") if rtl else ("#", "Customer", "Order No", "Delivery", "Status")
+    th = "".join(f'<th style="background:#3A056A;color:#fff;padding:7px 8px;">{h}</th>' for h in head)
+    rows, details = "", ""
+    for n, i in enumerate(items, 1):
+        name = i["company_name"] + (f" ({i['brand_name']})" if i.get("brand_name") else "")
+        rows += (f'<tr><td style="padding:6px 8px;border:1px solid #eee;">{n}</td><td style="padding:6px 8px;border:1px solid #eee;">{mailer.esc(name)}</td>'
+                 f'<td style="padding:6px 8px;border:1px solid #eee;" dir="ltr">{mailer.esc(i["order_no"])}</td>'
+                 f'<td style="padding:6px 8px;border:1px solid #eee;">{mailer.esc(i18n.fmt_date(i["delivery_date"], lang))}</td>'
+                 f'<td style="padding:6px 8px;border:1px solid #eee;">{mailer.esc(T("dg_" + i["state"]))}</td></tr>')
+        if i["lines"]:
+            details += f'<p style="margin:16px 0 6px;"><b>{n}. {mailer.esc(name)}</b> — <span dir="ltr">{mailer.esc(i["order_no"])}</span></p>' + _lines_table(i["lines"], rtl)
+    body = (f'<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;font-size:13px;"><tr>{th}</tr>{rows}</table>'
+            f'<p style="margin-top:16px;font-weight:bold;">{mailer.esc(T("dg_footer"))}</p>'
+            + (f'<hr style="border:none;border-top:1px solid #eee;margin:18px 0;"><p style="color:#3A056A;font-weight:bold;">{mailer.esc(T("em_details"))}</p>{details}' if details else ""))
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Approved orders"
+    ws.append(["Customer", "Order No", "Delivery date", "Status", "Branch", "Product", "Quantity", "Unit"])
+    for i in items:
+        for l in (i["lines"] or [{"branch": "", "product": "", "quantity": "", "unit": ""}]):
+            ws.append([i["company_name"], i["order_no"], i["delivery_date"].strftime("%Y-%m-%d"), i18n.t("dg_" + i["state"], "en"),
+                       l["branch"], l["product"], l["quantity"], l["unit"]])
+    for col, w in zip("ABCDEFGH", (24, 20, 14, 18, 22, 34, 10, 10)):
+        ws.column_dimensions[col].width = w
+    buf = io.BytesIO()
+    wb.save(buf)
+    att = [{"name": f"FDC_approved_orders_{oe.now_local().strftime('%Y-%m-%d_%H%M')}.xlsx",
+            "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content": buf.getvalue()}]
+    return subject, mailer.wrap_html(subject, body, rtl), att

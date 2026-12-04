@@ -35,6 +35,7 @@ with TestClient(m.app) as c:
     c.post("/api/auth/2fa/setup", json={"setup_token": "tok"})
     conn = m.get_db_connection(); cur = conn.cursor(); cur.execute("SELECT totp_secret FROM system_auth"); s = cur.fetchone()["totp_secret"]; conn.close()
     c.post("/api/auth/2fa/verify", json={"code": pyotp.TOTP(s).now()})
+    c.post("/api/system/order-routing", json={"data_entry_target": "", "group_silent": False})  # هذا الاختبار يغطي أسئلة التأكيد في المجموعة
     c.post("/api/system/logistics-group", json={"group_id": LOG})
 
     check("import endpoint protected (no session)", TestClient(m.app).post("/api/products/import", files={"file": ("a.xlsx", raw)}).status_code == 401)

@@ -134,6 +134,15 @@ M = {
     "reply_in_chat": {"en": "reply from the bot's WhatsApp chat", "ar": "رد من محادثته في واتساب الشركة"},
     "al_visitor": {"en": "📩 *Visitor needs follow-up* — {name}\nPhone: {phone}  ({link})\nBusiness: {business}\nSummary: {summary}\nMessage: {question}\nWhat's needed: {reason}",
                    "ar": "📩 *زائر يحتاج متابعة* — {name}\nالرقم: {phone}  ({link})\nالنشاط: {business}\nالملخص: {summary}\nرسالته: {question}\nالمطلوب: {reason}"},
+    # ---------- الوضع الصامت: ما يحتاج مراجعة موظف الإدخال ----------
+    "rv_title": {"en": "⚠️ *Please check:*", "ar": "⚠️ *يرجى المراجعة:*"},
+    "rv_branch": {"en": "branch not recognised ({names})", "ar": "فرع غير معروف ({names})"},
+    "rv_availability": {"en": "the customer asked about availability", "ar": "العميل يسأل عن التوفر"},
+    "rv_unsure": {"en": "the bot was not fully sure it understood this order", "ar": "البوت غير متأكد تماماً من فهم الطلب"},
+    "rv_source": {"en": "💬 Customer wrote: «{text}»", "ar": "💬 كتب العميل: «{text}»"},
+    "em_entry_hint": {"en": "approve by replying to the WhatsApp order message, or from the dashboard.",
+                      "ar": "الاعتماد بالرد على رسالة الطلب في الواتساب، أو من لوحة التحكم."},
+    "em_details": {"en": "Order details", "ar": "تفاصيل الطلبات"},
     "ex_file_link": {"en": "📎 You can download our catalogue here: {link}", "ar": "📎 يمكنك تحميل الكتالوج من هنا: {link}"},
     "ex_ask_intro": {"en": "Could you kindly share your name and your company's name? 🌷", "ar": "لطفاً، ممكن تعرّفنا باسمك واسم شركتك؟ 🌷"},
 
