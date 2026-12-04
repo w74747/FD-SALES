@@ -1574,7 +1574,10 @@ class IssueStatusPayload(BaseModel):
 async def dispatch_actions(actions: list):
     """إرسال رسائل المحرك (للمجموعة أو للوجستيك أو للمندوب) عبر خدمة الواتساب"""
     for a in actions or []:
-        if a.get("to") and a.get("text"):
+        if a.get("to") and a.get("file_path") and os.path.exists(a["file_path"]):
+            with open(a["file_path"], "rb") as f:
+                await send_whatsapp_document(a["to"], a.get("caption") or "", f.read(), a.get("file_name") or "document.pdf")
+        elif a.get("to") and a.get("text"):
             await send_whatsapp_direct(a["to"], a["text"])
 
 
@@ -1718,6 +1721,7 @@ def save_order_routing(payload: OrderRoutingPayload):
 class DigestSettingsPayload(BaseModel):
     mode: str = "digest"
     times: str = "16:00"
+    pdf: Optional[bool] = None
 
 
 @app.get("/api/orders/logistics-digest")
@@ -1730,10 +1734,30 @@ def get_logistics_digest():
         with conn.cursor() as cur:
             text, items = order_approval.build_digest(cur, order_engine.logistics_language(cur))
             return {"mode": order_engine.logistics_mode(cur), "times": ", ".join(order_engine.digest_times(cur)),
+                    "pdf": order_engine.get_setting(cur, "logistics_pdf", "true") != "false",
                     "next": order_engine.next_digest_label(cur), "pending": len([i for i in items if i["state"]]),
                     "preview": text}
     finally:
         conn.close()
+
+
+@app.get("/api/orders/logistics-digest.pdf")
+def preview_logistics_digest_pdf():
+    """معاينة ملف PDF للملخص القادم دون إرساله (أو آخر الطلبات المعتمدة إن لم يوجد جديد)"""
+    conn = get_db_connection()
+    if not conn:
+        raise HTTPException(status_code=500, detail="Database unreachable")
+    try:
+        with conn.cursor() as cur:
+            lang = order_engine.logistics_language(cur)
+            items = [i for i in order_approval.digest_items(cur) if i["state"]]
+            if not items:
+                raise HTTPException(status_code=404, detail="لا توجد طلبات معتمدة جديدة لعرضها")
+            data = order_approval.digest_pdf_bytes(cur, items, lang)
+    finally:
+        conn.close()
+    return Response(content=data, media_type="application/pdf",
+                    headers={"Content-Disposition": 'inline; filename="FDC_Approved_Orders_preview.pdf"'})
 
 
 @app.post("/api/orders/logistics-digest/settings")
@@ -1744,7 +1768,10 @@ def save_logistics_digest_settings(payload: DigestSettingsPayload):
         raise HTTPException(status_code=500, detail="Database unreachable")
     try:
         with conn.cursor() as cur:
-            for k, v in (("logistics_mode", mode), ("logistics_digest_times", payload.times.strip())):
+            pairs = [("logistics_mode", mode), ("logistics_digest_times", payload.times.strip())]
+            if payload.pdf is not None:
+                pairs.append(("logistics_pdf", "true" if payload.pdf else "false"))
+            for k, v in pairs:
                 cur.execute("""INSERT INTO system_config (key_name, key_value) VALUES (%s, %s)
                                ON CONFLICT (key_name) DO UPDATE SET key_value = EXCLUDED.key_value;""", (k, v))
             times = order_engine.digest_times(cur)
