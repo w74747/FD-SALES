@@ -97,6 +97,10 @@ td.num, th.num { text-align: center; }
 .order .tot td { font-weight: 600; background: #FBFCFE; border-bottom: none; }
 .note { margin-top: 5mm; padding: 3mm 4mm; border-inline-start: 1.5pt solid #3A056A; background: #F6F8FB; font-weight: 600; }
 .cancel { padding: 2.5mm 3mm; color: #C0342B; font-weight: 600; }
+.cust { break-before: page; }
+.cust-head { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1.5pt solid #3A056A; padding-bottom: 2.5mm; margin-bottom: 4mm; }
+.cust-name { font: 700 14pt/1.3 'DC Display', sans-serif; color: #3A056A; }
+.cust-meta { font-size: 9pt; color: #414C61; }
 """
 
 
@@ -134,31 +138,46 @@ def build_pdf(items: list, lang: str, footer_note: str, totals: Optional[dict] =
             f'<td><span class="chip {STATE_CLASS[i["state"]]}">{_esc(state_label(i["state"]))}</span></td>'
             f'<td class="num"><span class="box"></span></td></tr>')
 
-    # تفاصيل كل طلب: الفرع يظهر مرة واحدة أعلى أصنافه
-    details = []
-    for n, i in enumerate(items, 1):
-        top = (f'<div class="top"><div class="name">{n}. {_esc(name_of(i))}</div>'
-               f'<div class="meta"><span class="mono">{_esc(i["order_no"])}</span> · {_esc(i18n.fmt_date(i["delivery_date"], lang))} · '
-               f'<span class="chip {STATE_CLASS[i["state"]]}">{_esc(state_label(i["state"]))}</span></div></div>')
-        if not i["lines"]:
-            details.append(f'<div class="order">{top}<div class="cancel">{_esc(_t("cancelled_note", lang))}</div></div>')
-            continue
-        body, prev = [], None
-        for l in sorted(i["lines"], key=lambda x: (x["branch"], x["product"])):
-            branch_cell = _esc(l["branch"]) if l["branch"] != prev else ""
-            prev = l["branch"]
-            # الأسماء الإنجليزية داخل span باتجاه ltr حتى تبقى محاذاة الخلية مع اتجاه الصفحة
-            body.append(f'<tr><td class="branch"><span class="ltr">{branch_cell}</span></td><td><span class="ltr">{_esc(l["product"])}</span></td>'
-                        f'<td class="num mono">{_qty(l["quantity"])}</td><td><span class="ltr">{_esc(l["unit"])}</span></td></tr>')
-        t = totals.get(i["batch_id"]) or {}
-        extra = ""
-        if t.get("pieces"):
-            extra = f'≈ {int(t["pieces"]):,} {i18n.t("pcs", lang)}' + (f' · {float(t["weight_kg"]):,.1f} {i18n.t("kg", lang)}' if t.get("weight_kg") else "")
-        if extra:
-            body.append(f'<tr class="tot"><td colspan="2">{_esc(_t("total", lang))}</td><td colspan="2"><span class="mono">{_esc(extra)}</span></td></tr>')
-        details.append(
-            f'<div class="order">{top}<table><tr><th>{_t("branch", lang)}</th><th>{_t("product", lang)}</th>'
-            f'<th class="num">{_t("qty", lang)}</th><th>{_t("unit", lang)}</th></tr>{"".join(body)}</table></div>')
+    # تفاصيل الطلبات: صفحة مستقلة لكل عميل (طلباته بكل تواريخ التسليم في صفحته)، والفرع يظهر مرة واحدة أعلى أصنافه
+    numbering = {id(i): n for n, i in enumerate(items, 1)}
+    by_customer = {}
+    for i in items:
+        by_customer.setdefault(name_of(i), []).append(i)
+    pages = []
+    for cust, cust_items in sorted(by_customer.items(), key=lambda kv: kv[0].lower()):
+        cust_weight = sum(float((totals.get(i["batch_id"]) or {}).get("weight_kg") or 0) for i in cust_items if i["state"] != "cancelled")
+        details = []
+        for i in cust_items:
+            n = numbering[id(i)]
+            top = (f'<div class="top"><div class="name">{n}. {_esc(name_of(i))}</div>'
+                   f'<div class="meta"><span class="mono">{_esc(i["order_no"])}</span> · {_esc(i18n.fmt_date(i["delivery_date"], lang))} · '
+                   f'<span class="chip {STATE_CLASS[i["state"]]}">{_esc(state_label(i["state"]))}</span></div></div>')
+            if not i["lines"]:
+                details.append(f'<div class="order">{top}<div class="cancel">{_esc(_t("cancelled_note", lang))}</div></div>')
+                continue
+            body, prev = [], None
+            for l in sorted(i["lines"], key=lambda x: (x["branch"], x["product"])):
+                branch_cell = _esc(l["branch"]) if l["branch"] != prev else ""
+                prev = l["branch"]
+                # الأسماء الإنجليزية داخل span باتجاه ltr حتى تبقى محاذاة الخلية مع اتجاه الصفحة
+                body.append(f'<tr><td class="branch"><span class="ltr">{branch_cell}</span></td><td><span class="ltr">{_esc(l["product"])}</span></td>'
+                            f'<td class="num mono">{_qty(l["quantity"])}</td><td><span class="ltr">{_esc(l["unit"])}</span></td></tr>')
+            t = totals.get(i["batch_id"]) or {}
+            extra = ""
+            if t.get("pieces"):
+                extra = f'≈ {int(t["pieces"]):,} {i18n.t("pcs", lang)}' + (f' · {float(t["weight_kg"]):,.1f} {i18n.t("kg", lang)}' if t.get("weight_kg") else "")
+            if extra:
+                body.append(f'<tr class="tot"><td colspan="2">{_esc(_t("total", lang))}</td><td colspan="2"><span class="mono">{_esc(extra)}</span></td></tr>')
+            details.append(
+                f'<div class="order">{top}<table><tr><th>{_t("branch", lang)}</th><th>{_t("product", lang)}</th>'
+                f'<th class="num">{_t("qty", lang)}</th><th>{_t("unit", lang)}</th></tr>{"".join(body)}</table></div>')
+
+        count = len(cust_items)
+        count_txt = ((f"{count} order" if count == 1 else f"{count} orders") if lang == "en"
+                     else ("طلب واحد" if count == 1 else f"{count} طلبات"))
+        meta = count_txt + (f' · {cust_weight:,.0f} {i18n.t("kg", lang)}' if cust_weight else "")
+        pages.append(f'<section class="cust"><div class="cust-head"><div class="cust-name">{_esc(cust)}</div>'
+                     f'<div class="cust-meta">{_esc(meta)}</div></div>{"".join(details)}</section>')
 
     logo = f'<img src="file://{LOGO_PATH}">' if os.path.exists(LOGO_PATH) else ""
     kpis = (f'<div class="kpi"><div class="v">{len(items)}</div><div class="l">{_t("orders", lang)}</div></div>'
@@ -173,6 +192,6 @@ def build_pdf(items: list, lang: str, footer_note: str, totals: Optional[dict] =
 <table><tr><th class="num">#</th><th>{_t("customer", lang)}</th><th>{_t("order_no", lang)}</th><th>{_t("delivery", lang)}</th>
 <th class="num">{_t("branches", lang)}</th><th>{_t("status", lang)}</th><th class="num">{_t("planned", lang)}</th></tr>{"".join(rows)}</table>
 <div class="note">{_esc(footer_note.replace("*", ""))}</div>
-<h2>{_t("details", lang)}</h2>{"".join(details)}
+{"".join(pages)}
 </body></html>"""
     return HTML(string=html, base_url=BASE_DIR).write_pdf()
