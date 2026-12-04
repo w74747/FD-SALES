@@ -54,6 +54,9 @@ Plus product catalogue, customer pricing, and management reports.
 - App: `PORT`, `PUBLIC_BASE_URL`, `RAILWAY_PUBLIC_DOMAIN`, `BUSINESS_UTC_OFFSET`,
   `ORDER_AUTO_CONFIRM_THRESHOLD`
 - WhatsApp service: `WA_MAX_QR_CYCLES`
+- Email (Microsoft 365, `mailer.py`): Graph — `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET`,
+  `MS_SENDER_EMAIL` (app registration with Mail.Send application permission); or SMTP —
+  `SMTP_HOST` (smtp.office365.com), `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`
 - Secrets live in Railway variables / a local `.env` (git-ignored).
 
 ## Deploy
@@ -89,6 +92,18 @@ Plus product catalogue, customer pricing, and management reports.
   then "approved/معتمد" after finance → logistics gets APPROVED order.
   Out-of-order approval via quoted message. "Rejected/مرفوض" alerts rep/admin.
   Cancel after logistics → notify logistics immediately.
+- Approved orders reach logistics as ONE digest (customer, order no., delivery, status + delivery-plan
+  note) at set times (default 16:00 Muscat) or "send now"; by WhatsApp and/or email
+  (`logistics_emails`: HTML + details + Excel). `logistics_mode=immediate` restores per-order messages.
+- Silent groups (`group_silent`, default ON): the bot never writes in customer groups. Unsure orders /
+  unknown branches go to data entry with "⚠️ Please check" + the customer's own words; unknown branch
+  names are passed through, not auto-registered. Complaints/inquiries alert rep/admin only.
+- Email copy of each new order to `data_entry_emails`. Mail goes through `email_outbox` (retried,
+  flushed every scheduler minute).
+- If the AI fails, customer-group messages go to `ai_retry_queue` (retried, admin alerted) — never
+  to the old keyword parser.
+- WhatsApp: a linked session (creds.me) always reconnects with backoff; replies to @lid chats go to
+  the real phone JID (senderPn) so they show on the phone. Exhibition/visitor chats: `visitor_chat.py`.
 - Customer-specific prices; price snapshot stored at order time; price history kept.
 - Units converted to pieces / kg.
 
