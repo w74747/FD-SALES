@@ -62,6 +62,7 @@ with TestClient(m.app) as c:
     c.post("/api/auth/2fa/setup", json={"setup_token": "tok"})
     conn = m.get_db_connection(); cur = conn.cursor(); cur.execute("SELECT totp_secret FROM system_auth"); s = cur.fetchone()["totp_secret"]; conn.close()
     c.post("/api/auth/2fa/verify", json={"code": pyotp.TOTP(s).now()})
+    c.post("/api/system/order-routing", json={"data_entry_target": "", "group_silent": False})  # هذا الاختبار يغطي أسئلة التأكيد في المجموعة
     c.post("/api/system/logistics-group", json={"group_id": LOG})
     db = psycopg2.connect(os.environ["DATABASE_URL"]); db.autocommit = True; q = db.cursor()
     q.execute("INSERT INTO sales_executives (name, employee_code, phone_number, region) VALUES ('Omar','R1','96891111111','Muscat') RETURNING id"); rep_id = q.fetchone()[0]

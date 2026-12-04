@@ -64,7 +64,7 @@ with TestClient(m.app) as c:
     # enable
     bad = c.post("/api/system/order-routing", json={"data_entry_target": "12"})
     check("invalid data-entry number rejected", bad.status_code == 400)
-    ok = c.post("/api/system/order-routing", json={"data_entry_target": DE, "data_entry_language": "ar"}).json()
+    ok = c.post("/api/system/order-routing", json={"data_entry_target": DE, "data_entry_language": "ar", "group_silent": False}).json()
     c.post("/api/orders/logistics-digest/settings", json={"mode": "immediate", "times": "16:00"})
     c.post("/api/system/assistant-settings", json={"admin_alert_phone": ADMIN, "admin_language": "ar", "auto_reply_enabled": False, "auto_reports_enabled": False})
     check("data-entry group saved", ok["data_entry_target"] == DE and c.get("/api/system/order-routing").json()["data_entry_target"] == DE)

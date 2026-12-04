@@ -11,6 +11,9 @@ a = psycopg2.connect("postgresql://postgres@/postgres?host=/tmp&port=5433"); a.a
 a.cursor().execute("DROP DATABASE IF EXISTS fdexpo"); a.cursor().execute("CREATE DATABASE fdexpo"); a.close()
 sys.path.insert(0, REPO)
 spec = importlib.util.spec_from_file_location("m", os.path.join(REPO, "main.py")); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+import order_engine as _oe0
+from datetime import datetime as _dt0
+_oe0.now_local = lambda: _dt0(2026, 11, 30, 9, 0, tzinfo=_oe0.BUSINESS_TZ)  # الاختبار مكتوب بتواريخ 1-3 ديسمبر
 m.start_whatsapp_service = lambda: None
 import ai_client, security, order_engine as oe, media_tools
 from datetime import datetime
@@ -56,7 +59,7 @@ with TestClient(m.app) as c:
     c.post("/api/auth/2fa/verify", json={"code": pyotp.TOTP(s).now()})
     c.post("/api/system/logistics-group", json={"group_id": LOG})
     c.post("/api/system/assistant-settings", json={"admin_alert_phone": ADMIN, "auto_reply_enabled": False, "auto_reports_enabled": False})
-    c.post("/api/system/order-routing", json={"data_entry_target": DE})
+    c.post("/api/system/order-routing", json={"data_entry_target": DE, "group_silent": False})
     G = "4" * 22 + "@g.us"
     cid = c.post("/api/customers", json={"company_name": "Kucu", "phone": "968", "whatsapp_group_id": G, "language": "en"}).json()["id"]
     for b, city in (("KUCU MUSCAT", "Muscat"), ("KUCU SOHAR GATE", "Sohar")):

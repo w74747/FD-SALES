@@ -429,13 +429,16 @@ def match_branch(name: str, registered: list, aliases: Optional[dict] = None) ->
 
 
 def canonical_branch(cur, customer_id: int, name: str, registered: list, default_branch: str,
-                     aliases: Optional[dict] = None) -> str:
+                     aliases: Optional[dict] = None, register_new: bool = True) -> str:
     name = (name or "").strip()
     if not name:
         name = default_branch or (registered[0] if len(registered) == 1 else "Main Branch")
     found = match_branch(name, registered, aliases)
     if found:
         return found
+    if not register_new:
+        # الوضع الصامت: اسم غير معروف يُنقل كما كتبه العميل ليراجعه موظف الإدخال، ولا يُسجَّل كفرع جديد
+        return name[:150]
     # فرع جديد يُسجَّل تلقائياً للعميل
     try:
         cur.execute("INSERT INTO customer_branches (customer_id, branch_name, location_url) VALUES (%s, %s, '');",
@@ -582,7 +585,7 @@ def apply_proposal(cur, customer: dict, profile: dict, proposal: dict, source_me
             continue
         sku = sku or catalog.find_sku(cur, product)
         branch = canonical_branch(cur, customer["id"], ln.get("branch", ""), registered, profile.get("default_branch", ""),
-                                  branch_aliases)
+                                  branch_aliases, register_new=not proposal.get("keep_unknown_branches"))
         unit = (ln.get("unit") or alias_unit or profile.get("default_unit") or "Cartons").strip()[:30]
         norm_lines.append({"branch": branch, "product": product[:200], "quantity": qty, "unit": unit, "sku": sku,
                            "branch_as_written": (ln.get("branch_as_written") or "").strip()})
@@ -956,7 +959,9 @@ def _dispatch_change(cur, customer: dict, change: dict, logistics_target: str) -
         import order_approval
         return order_approval.submit_change(cur, customer, change, entry_target, logistics_target)
     if logistics_target:
-        actions.append(_action(logistics_target, format_logistics_message(customer, change, lang=logistics_language(cur))))
+        lang = logistics_language(cur)
+        actions.append(_action(logistics_target, format_logistics_message(customer, change, lang=lang,
+                                                                          extra_lines=review_lines(change.get("review"), lang))))
     mark_dispatched(cur, change)
     return actions
 
@@ -1023,6 +1028,14 @@ def finish_ai_retry(cur, row: dict, ok: bool, error: str = "") -> list:
                             f"❗ *يرجى المعالجة يدوياً* — {row['company_name']}\nلم يتمكن الذكاء الاصطناعي من قراءة هذه الرسالة بعد عدة محاولات:\n{msg}"))]
 
 
+def group_silent(cur) -> bool:
+    """
+    الوضع الصامت (الافتراضي): البوت لا يكتب في مجموعات العملاء أبداً (لا أسئلة تأكيد ولا ردود).
+    الطلب الذي فيه غموض يُرسل لموظف إدخال البيانات مع تنبيه بما يحتاج مراجعة ونص رسالة العميل.
+    """
+    return get_setting(cur, "group_silent", "true") != "false"
+
+
 def logistics_mode(cur) -> str:
     """digest = ملخص مجمّع للطلبات المعتمدة في مواعيد محددة (الافتراضي)، immediate = كل طلب معتمد فوراً بتفاصيله"""
     return "immediate" if get_setting(cur, "logistics_mode") == "immediate" else "digest"
@@ -1057,6 +1070,24 @@ def digest_due(cur) -> bool:
     cur.execute("""INSERT INTO system_config (key_name, key_value) VALUES ('logistics_digest_last', %s)
                    ON CONFLICT (key_name) DO UPDATE SET key_value = EXCLUDED.key_value;""", (key,))
     return True
+
+
+def review_lines(review: Optional[dict], lang: str) -> list:
+    """أسطر «يرجى المراجعة» في رسالة الطلب (الوضع الصامت)"""
+    if not review:
+        return []
+    reasons = []
+    if review.get("unknown_branches"):
+        reasons.append(i18n.t("rv_branch", lang, names="، ".join(review["unknown_branches"]) if lang == "ar"
+                              else ", ".join(review["unknown_branches"])))
+    if review.get("availability"):
+        reasons.append(i18n.t("rv_availability", lang))
+    if review.get("unsure") and not reasons:
+        reasons.append(i18n.t("rv_unsure", lang))
+    if not reasons:
+        return []
+    return [i18n.t("rv_title", lang) + " " + ("؛ ".join(reasons) if lang == "ar" else "; ".join(reasons)),
+            i18n.t("rv_source", lang, text=review.get("source_text") or "-")]
 
 
 def data_entry_language(cur) -> str:
@@ -1233,6 +1264,8 @@ async def handle_issue(conn, customer: dict, profile: dict, msg, kind: str, resu
                 bot_reply = i18n.t("cu_inquiry_hold", lang)
 
     with conn.cursor() as cur:
+        if bot_reply and group_silent(cur):
+            bot_reply = ""  # الوضع الصامت: لا رد في المجموعة، التنبيه يصل للمندوب/المسؤول فقط
         if bot_reply:
             actions.append(_action(chat_id, bot_reply))
             record_bot_message(cur, chat_id, bot_reply)
@@ -1346,7 +1379,30 @@ async def handle_customer_message(conn, customer: dict, msg, logistics_target: s
                 if unknown:
                     confident = False
                     logger.info(f"[Orders] Unregistered branch(es) {[l.get('branch') for l in unknown]} -> confirmation")
-            if confident:
+            if not confident and group_silent(cur):
+                # بدل سؤال العميل في المجموعة: يُرسل الطلب لموظف الإدخال مع ما يحتاج مراجعة
+                unknown_names = []
+                if branches and kind != "cancellation":
+                    fb = profile.get("default_branch") or (branches[0] if len(branches) == 1 else "")
+                    unknown_names = sorted({(l.get("branch_as_written") or l.get("branch") or "").strip()
+                                            for l in proposal["lines"]
+                                            if not match_branch(l.get("branch") or fb, branches, branch_aliases)} - {""})
+                review = {"unsure": float(result.get("confidence") or 0) < AUTO_CONFIRM_THRESHOLD
+                                    or result.get("ambiguity") == "interpretation" or bool(result.get("needs_confirmation")),
+                          "availability": result.get("ambiguity") == "availability",
+                          "unknown_branches": unknown_names,
+                          "source_text": (msg.message_text or "").strip()[:500] or "[file/voice]"}
+                if pending:
+                    cur.execute("UPDATE pending_order_confirmations SET status = 'superseded', resolved_at = NOW() WHERE id = %s;",
+                                (pending["id"],))
+                change = apply_proposal(cur, customer, profile, dict(proposal, keep_unknown_branches=True), message_id)
+                if change:
+                    change["review"] = review
+                    if edit_change:
+                        change["snapshot"] = edit_change["snapshot"]
+                actions += _dispatch_change(cur, customer, change, logistics_target)
+                logger.info(f"[Orders] silent mode: sent for review ({review})")
+            elif confident:
                 proposal["learn_branches"] = float(result.get("confidence") or 0) >= 0.9
                 if pending:  # تصحيح من العميل يُغني عن السؤال السابق
                     cur.execute("UPDATE pending_order_confirmations SET status = 'superseded', resolved_at = NOW() WHERE id = %s;",
