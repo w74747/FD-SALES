@@ -144,6 +144,15 @@ SCHEMA = [
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
     );""",
     "CREATE INDEX IF NOT EXISTS idx_ai_retry_due ON ai_retry_queue (status, next_try_at);",
+    # الطلبات اليدوية من لوحة التحكم: نوع الطلب (عميل مسجل / بيع نقدي) وتفاصيل إضافية تظهر في رسالة الطلب
+    "ALTER TABLE customer_accounts ADD COLUMN IF NOT EXISTS account_type VARCHAR(12) DEFAULT 'registered';",
+    "ALTER TABLE order_batches ADD COLUMN IF NOT EXISTS order_type VARCHAR(12);",
+    "ALTER TABLE order_batches ADD COLUMN IF NOT EXISTS po_reference VARCHAR(80) DEFAULT '';",
+    "ALTER TABLE order_batches ADD COLUMN IF NOT EXISTS order_notes TEXT DEFAULT '';",
+    "ALTER TABLE order_batches ADD COLUMN IF NOT EXISTS contact_name VARCHAR(150) DEFAULT '';",
+    "ALTER TABLE order_batches ADD COLUMN IF NOT EXISTS contact_phone VARCHAR(30) DEFAULT '';",
+    "ALTER TABLE order_batches ADD COLUMN IF NOT EXISTS location_url TEXT DEFAULT '';",
+    "ALTER TABLE order_batches ADD COLUMN IF NOT EXISTS source VARCHAR(12) DEFAULT 'whatsapp';",
     # لغة رسائل البوت: للعميل (auto = نفس لغة رسالته) ولكل عضو في فريق المبيعات
     "ALTER TABLE customer_accounts ADD COLUMN IF NOT EXISTS language VARCHAR(4) DEFAULT 'auto';",
     "ALTER TABLE sales_executives ADD COLUMN IF NOT EXISTS language VARCHAR(2) DEFAULT 'en';",
@@ -964,8 +973,10 @@ def _dispatch_change(cur, customer: dict, change: dict, logistics_target: str) -
         return order_approval.submit_change(cur, customer, change, entry_target, logistics_target)
     if logistics_target:
         lang = logistics_language(cur)
+        cur.execute("SELECT * FROM order_batches WHERE id = %s;", (change["batch_id"],))
+        meta = batch_meta_lines(cur.fetchone(), lang)
         actions.append(_action(logistics_target, format_logistics_message(customer, change, lang=lang,
-                                                                          extra_lines=review_lines(change.get("review"), lang))))
+                                                                          extra_lines=meta + review_lines(change.get("review"), lang))))
     mark_dispatched(cur, change)
     return actions
 
@@ -1074,6 +1085,26 @@ def digest_due(cur) -> bool:
     cur.execute("""INSERT INTO system_config (key_name, key_value) VALUES ('logistics_digest_last', %s)
                    ON CONFLICT (key_name) DO UPDATE SET key_value = EXCLUDED.key_value;""", (key,))
     return True
+
+
+def batch_meta_lines(batch: Optional[dict], lang: str) -> list:
+    """أسطر تفاصيل الطلب الإضافية (نوع الطلب، رقم أمر الشراء، جهة الاتصال، الموقع، الملاحظات) لرسالة الطلب"""
+    if not batch:
+        return []
+    out = []
+    if batch.get("order_type"):
+        out.append(i18n.t("mo_type", lang, type=i18n.t("mo_type_" + batch["order_type"], lang)))
+    if (batch.get("po_reference") or "").strip():
+        out.append(i18n.t("mo_po", lang, po=batch["po_reference"].strip()))
+    contact = " ".join(x for x in ((batch.get("contact_name") or "").strip(),
+                                   ("+" + batch["contact_phone"]) if (batch.get("contact_phone") or "").strip() else "") if x)
+    if contact:
+        out.append(i18n.t("mo_contact", lang, contact=contact))
+    if (batch.get("location_url") or "").strip():
+        out.append(i18n.t("mo_location", lang, url=batch["location_url"].strip()))
+    if (batch.get("order_notes") or "").strip():
+        out.append(i18n.t("mo_notes", lang, notes=batch["order_notes"].strip()))
+    return out
 
 
 def review_lines(review: Optional[dict], lang: str) -> list:

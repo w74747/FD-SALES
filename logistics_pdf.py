@@ -122,7 +122,8 @@ def build_pdf(items: list, lang: str, footer_note: str, totals: Optional[dict] =
         return i18n.t("dg_" + s, lang)
 
     def name_of(i: dict) -> str:
-        return i["company_name"] + (f" ({i['brand_name']})" if i.get("brand_name") else "")
+        name = i["company_name"] + (f" ({i['brand_name']})" if i.get("brand_name") else "")
+        return name + (" — Cash Sales" if lang == "en" else " — بيع نقدي") if i.get("order_type") == "cash" else name
 
     # الجدول المختصر مجمّعاً حسب تاريخ التسليم
     rows, last_date = [], None

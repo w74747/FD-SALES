@@ -3,7 +3,15 @@
 <head>
     <link rel="icon" type="image/png" href="/favicon.png">
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <!-- تطبيق الجوال: تثبيت اللوحة على الشاشة الرئيسية (Android / iPhone) -->
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="theme-color" content="#3A056A">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="FDC Sales">
     <title>شركة تنمية الغذاء | نظام إدارة المبيعات الميدانية والتنفيذية</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -15,6 +23,18 @@
         .brand-border { border-color: #E4D9F5; }
         .brand-tint { background-color: #F5F0FC; }
 
+        /* الجوال: القائمة الجانبية تنزلق من اليمين، والشبكات تصبح عموداً واحداً، والجداول تمرّر أفقياً */
+        @media (max-width: 767px) {
+            #app-nav { position: fixed; inset-block: 0; right: 0; transform: translateX(100%); transition: transform .2s ease; z-index: 60; }
+            body.nav-open #app-nav { transform: translateX(0); }
+            body.nav-open #nav-overlay { display: block; }
+            .tab-content .grid[class*="grid-cols-"]:not(.keep-grid) { grid-template-columns: minmax(0, 1fr) !important; }
+            .tab-content .col-span-2:not(.keep-grid *), .tab-content .col-span-3:not(.keep-grid *) { grid-column: auto !important; }
+            .tab-content table { display: block; overflow-x: auto; white-space: nowrap; }
+            header { padding-top: env(safe-area-inset-top); height: auto !important; min-height: 3.5rem; }
+            input, select, textarea { font-size: 16px !important; } /* يمنع التكبير التلقائي في iPhone */
+        }
+        @media (prefers-reduced-motion: reduce) { #app-nav { transition: none; } }
         @media print {
             aside, header, button, .no-print, #auth-overlay { display: none !important; }
             body, main { background: #FFFFFF !important; padding: 0 !important; margin: 0 !important; overflow: visible !important; }
@@ -58,7 +78,9 @@
                 'overview': 'لوحة التحكم', 'products-catalog': 'المنتجات', 'targets': 'الأهداف والفرص',
                 'reps': 'فريق المبيعات', 'customers': 'العملاء', 'analytics': 'إحصائيات الطلبيات والتوزيع',
                 'samples': 'العينات', 'calendar': 'التقويم والعمليات', 'agents': 'منظومة الوكلاء الأذكياء',
-                'expenses-log': 'المصاريف', 'whatsapp-feed': 'رادار المحادثات واستقطاب العملاء'
+                'expenses-log': 'المصاريف', 'whatsapp-feed': 'رادار المحادثات واستقطاب العملاء',
+                'manual-order': 'إضافة طلب يدوي', 'smart-orders': 'الطلبيات الذكية', 'issues': 'الشكاوى والاستفسارات',
+                'reports': 'التقارير', 'knowledge': 'قاعدة المعرفة'
             };
             const currentTitle = document.getElementById('current-tab-title');
             if (currentTitle) currentTitle.innerText = titles[cleanId] || titles[targetId.replace('tab-', '')] || 'لوحة التحكم';
@@ -78,6 +100,8 @@
             if (cleanId === 'analytics') {
                 if (typeof window.loadAnalyticsData === 'function') window.loadAnalyticsData();
             }
+            if (cleanId === 'manual-order' && typeof window.initManualOrder === 'function') window.initManualOrder();
+            if (typeof window.closeMobileNav === 'function') window.closeMobileNav();
         };
 
         window.openModal = function(id) { const m = document.getElementById(id); if (m) m.classList.remove('hidden'); };
@@ -203,7 +227,8 @@
     </div>
 
     <!-- القائمة الجانبية -->
-    <aside class="w-64 bg-[#3A056A] text-white flex flex-col justify-between flex-shrink-0 z-20 shadow-xl no-print">
+    <div id="nav-overlay" class="hidden fixed inset-0 bg-black/40 z-50 md:hidden no-print" onclick="closeMobileNav()"></div>
+    <aside id="app-nav" class="w-64 bg-[#3A056A] text-white flex flex-col justify-between flex-shrink-0 z-20 shadow-xl no-print">
         <div class="flex flex-col h-full overflow-hidden">
             <div class="w-full h-20 px-3 py-2 flex items-center justify-center border-b border-[#52128e]">
                 <div class="w-full h-full bg-white rounded-xl p-2 flex items-center justify-center shadow-sm">
@@ -230,6 +255,9 @@
                 <button onclick="switchTab('smart-orders'); loadSmartOrders();" id="nav-smart-orders" class="w-full flex items-center gap-3 px-3 py-2.5 text-xs rounded-lg font-medium text-purple-200 hover:bg-[#480d80] text-right">
                     <span>الطلبيات الذكية</span>
                     <span id="pending-orders-badge" class="hidden mr-auto bg-amber-400 text-[#3A056A] text-[10px] font-bold rounded-full px-2">0</span>
+                </button>
+                <button onclick="switchTab('manual-order')" id="nav-manual-order" class="w-full flex items-center gap-3 px-3 py-2.5 text-xs rounded-lg font-medium text-purple-200 hover:bg-[#480d80] text-right">
+                    <span>➕ إضافة طلب يدوي</span>
                 </button>
                 <button onclick="switchTab('issues'); loadIssues();" id="nav-issues" class="w-full flex items-center gap-3 px-3 py-2.5 text-xs rounded-lg font-medium text-purple-200 hover:bg-[#480d80] text-right">
                     <span>الشكاوى والاستفسارات</span>
@@ -275,11 +303,14 @@
             <span id="wa-down-text">⚠️ الواتساب غير متصل — البوت لا يستقبل الرسائل ولا يرد حالياً.</span>
             <button onclick="openWhatsAppModal()" class="px-3 py-1 bg-white text-red-700 rounded-lg">فتح إعدادات الربط</button>
         </div>
-        <header class="h-16 bg-white border-b brand-border flex items-center justify-between px-6 flex-shrink-0 z-10 shadow-xs no-print">
+        <header class="h-16 bg-white border-b brand-border flex items-center justify-between px-3 md:px-6 gap-2 flex-shrink-0 z-10 shadow-xs no-print">
             <div class="flex items-center gap-3">
-                <span class="text-xs text-gray-400 font-medium">نظام المبيعات التنفيذي</span>
-                <span class="text-gray-300">/</span>
-                <span class="text-xs font-bold brand-primary-text" id="current-tab-title">لوحة التحكم</span>
+                <button type="button" onclick="openMobileNav()" aria-label="القائمة" class="md:hidden w-10 h-10 -mr-2 flex items-center justify-center rounded-lg text-[#3A056A] hover:bg-purple-50">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+                </button>
+                <span class="hidden md:inline text-xs text-gray-400 font-medium">نظام المبيعات التنفيذي</span>
+                <span class="hidden md:inline text-gray-300">/</span>
+                <span class="text-xs font-bold brand-primary-text whitespace-nowrap" id="current-tab-title">لوحة التحكم</span>
             </div>
 
             <div class="flex items-center gap-3">
@@ -287,21 +318,21 @@
                 <div class="flex items-center gap-2">
                     <button onclick="openWhatsAppModal()" class="flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold transition border cursor-pointer hover:shadow-xs" id="top-bar-wa-btn">
                         <span class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" id="top-bar-wa-dot"></span>
-                        <span id="top-bar-wa-text">واتساب: فحص الاتصال...</span>
+                        <span id="top-bar-wa-text" class="max-w-[9rem] md:max-w-none truncate">واتساب: فحص الاتصال...</span>
                     </button>
 
                     <button onclick="forceDisconnectWhatsAppDirect()" title="اضغط لتسجيل الخروج وتوليد رمز QR جديد فوراً عند تعليق الرسائل" class="px-3 py-1.5 bg-red-50 text-red-700 hover:bg-red-100 border border-red-200 rounded-full text-xs font-bold flex items-center gap-1 shadow-xs transition">
-                        <span>🔄</span> <span>إعادة ربط / تسجيل خروج</span>
+                        <span>🔄</span> <span class="hidden md:inline">إعادة ربط / تسجيل خروج</span>
                     </button>
                 </div>
 
-                <button onclick="window.print()" class="px-4 py-2 brand-primary-bg text-white text-xs font-bold rounded-lg shadow-sm hover:opacity-95 flex items-center gap-2 mr-1">
+                <button onclick="window.print()" class="hidden md:flex px-4 py-2 brand-primary-bg text-white text-xs font-bold rounded-lg shadow-sm hover:opacity-95 flex items-center gap-2 mr-1">
                     <span>إصدار تقرير رسمي</span>
                 </button>
             </div>
         </header>
 
-        <div class="flex-1 overflow-y-auto p-6 space-y-6">
+        <div class="flex-1 overflow-y-auto p-3 md:p-6 space-y-6">
 
             <!-- 1. لوحة التحكم -->
             <div id="tab-overview" class="tab-content space-y-6">
@@ -466,6 +497,93 @@
 
             <!-- العملاء -->
             <!-- الطلبيات الذكية: طلبات بانتظار الاعتماد + طلبيات الأيام القادمة -->
+            <!-- إضافة طلب يدوي: لعميل مسجل أو بيع نقدي لعميل غير مسجل؛ يمر بنفس مسار الإدخال والاعتماد -->
+            <div id="tab-manual-order" class="tab-content hidden">
+              <form id="mo-form" onsubmit="submitManualOrder(event)" class="max-w-3xl space-y-4">
+                <div class="bg-white p-4 rounded-xl border brand-border space-y-3">
+                    <div class="text-sm font-bold brand-primary-text">نوع الطلب</div>
+                    <div class="keep-grid grid grid-cols-2 gap-2" role="radiogroup">
+                        <label class="mo-type flex flex-col gap-0.5 p-3 border-2 rounded-xl cursor-pointer">
+                            <input type="radio" name="mo-type" value="registered" class="sr-only" checked onchange="moTypeChanged()">
+                            <span class="text-sm font-bold">Registered Customer</span>
+                            <span class="text-[11px] text-gray-500">عميل مسجل في النظام</span>
+                        </label>
+                        <label class="mo-type flex flex-col gap-0.5 p-3 border-2 rounded-xl cursor-pointer">
+                            <input type="radio" name="mo-type" value="cash" class="sr-only" onchange="moTypeChanged()">
+                            <span class="text-sm font-bold">Cash Sales Order</span>
+                            <span class="text-[11px] text-gray-500">عميل غير مسجل / بيع نقدي</span>
+                        </label>
+                    </div>
+
+                    <div id="mo-registered" class="space-y-1">
+                        <label for="mo-customer" class="text-xs font-bold text-gray-600">العميل</label>
+                        <select id="mo-customer" onchange="moCustomerChanged()" class="w-full p-2.5 border rounded-lg text-sm bg-white"></select>
+                    </div>
+                    <div id="mo-cash" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div class="space-y-1">
+                            <label for="mo-cash-name" class="text-xs font-bold text-gray-600">اسم العميل / المحل</label>
+                            <input id="mo-cash-name" list="mo-cash-list" oninput="moCashPicked()" class="w-full p-2.5 border rounded-lg text-sm" autocomplete="off">
+                            <datalist id="mo-cash-list"></datalist>
+                        </div>
+                        <div class="space-y-1">
+                            <label for="mo-cash-phone" class="text-xs font-bold text-gray-600">رقم الهاتف</label>
+                            <input id="mo-cash-phone" type="tel" inputmode="tel" dir="ltr" placeholder="9XXXXXXX" class="w-full p-2.5 border rounded-lg text-sm">
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div class="space-y-1">
+                            <label for="mo-date" class="text-xs font-bold text-gray-600">تاريخ التسليم</label>
+                            <input id="mo-date" type="date" class="w-full p-2.5 border rounded-lg text-sm" required>
+                        </div>
+                        <div class="space-y-1">
+                            <label for="mo-po" class="text-xs font-bold text-gray-600">رقم أمر الشراء (PO / LPO) — اختياري</label>
+                            <input id="mo-po" dir="ltr" class="w-full p-2.5 border rounded-lg text-sm">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-white p-4 rounded-xl border brand-border space-y-3">
+                    <div class="flex items-center justify-between">
+                        <div class="text-sm font-bold brand-primary-text">الأصناف</div>
+                        <button type="button" onclick="moAddLine()" class="px-3 py-1.5 text-xs font-bold border rounded-lg brand-primary-text hover:bg-purple-50">إضافة صنف</button>
+                    </div>
+                    <div id="mo-lines" class="space-y-2"></div>
+                    <datalist id="mo-products"></datalist>
+                    <datalist id="mo-branches"></datalist>
+                    <div id="mo-total" class="text-xs text-gray-500"></div>
+                </div>
+
+                <div class="bg-white p-4 rounded-xl border brand-border space-y-3">
+                    <div class="text-sm font-bold brand-primary-text">التوصيل والملاحظات</div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div class="space-y-1">
+                            <label for="mo-contact-name" class="text-xs font-bold text-gray-600">اسم المستلم</label>
+                            <input id="mo-contact-name" class="w-full p-2.5 border rounded-lg text-sm">
+                        </div>
+                        <div class="space-y-1">
+                            <label for="mo-contact-phone" class="text-xs font-bold text-gray-600">هاتف المستلم</label>
+                            <input id="mo-contact-phone" type="tel" inputmode="tel" dir="ltr" class="w-full p-2.5 border rounded-lg text-sm">
+                        </div>
+                    </div>
+                    <div class="space-y-1">
+                        <label for="mo-location" class="text-xs font-bold text-gray-600">رابط الموقع (Google Maps)</label>
+                        <input id="mo-location" type="url" dir="ltr" placeholder="https://maps.app.goo.gl/..." class="w-full p-2.5 border rounded-lg text-sm">
+                    </div>
+                    <div class="space-y-1">
+                        <label for="mo-notes" class="text-xs font-bold text-gray-600">ملاحظات للإدخال واللوجستيك</label>
+                        <textarea id="mo-notes" rows="3" class="w-full p-2.5 border rounded-lg text-sm"></textarea>
+                    </div>
+                </div>
+
+                <div class="flex flex-col sm:flex-row gap-2 sm:items-center">
+                    <button id="mo-submit" type="submit" class="px-5 py-3 brand-primary-bg text-white text-sm font-bold rounded-xl">إرسال الطلب لإدخال البيانات</button>
+                    <button type="button" onclick="resetManualOrder()" class="px-4 py-3 text-sm border rounded-xl">مسح النموذج</button>
+                </div>
+                <div id="mo-result" class="hidden p-4 rounded-xl text-sm"></div>
+              </form>
+            </div>
+
             <div id="tab-smart-orders" class="tab-content hidden space-y-4">
                 <div class="bg-white rounded-2xl p-5 shadow-sm border border-amber-200">
                     <div class="flex justify-between items-center mb-3">
@@ -3564,6 +3682,160 @@
                 loadExhibitionConfig();
             }
         });
+    </script>
+
+    <script>
+        window.openMobileNav = () => document.body.classList.add('nav-open');
+        window.closeMobileNav = () => document.body.classList.remove('nav-open');
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMobileNav(); });
+        if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+        // اختصارات التطبيق: /?tab=manual-order
+        window.addEventListener('load', () => {
+            const tab = new URLSearchParams(location.search).get('tab');
+            if (tab && document.getElementById('tab-' + tab)) setTimeout(() => {
+                switchTab(tab);
+                if (tab === 'smart-orders' && typeof loadSmartOrders === 'function') loadSmartOrders();
+            }, 300);
+        });
+    </script>
+    <style>
+        .mo-type:has(input:checked) { border-color: #3A056A; background: #F5F0FC; }
+        .mo-type:has(input:focus-visible) { outline: 2px solid #3A056A; outline-offset: 2px; }
+    </style>
+    <script>
+    (function() {
+        // طلب يدوي: نفس قاعدة "طلب واحد لكل عميل لكل تاريخ تسليم" ونفس مسار إدخال البيانات ← المالية ← اللوجستيك
+        let moCustomers = [], moCash = [], moProfile = null, moCatalog = [], moReady = false;
+        const $ = id => document.getElementById(id);
+        const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        const moType = () => (document.querySelector('input[name="mo-type"]:checked') || {}).value || 'registered';
+        const tomorrow = () => { const d = new Date(Date.now() + 4 * 3600e3); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
+
+        function fillProducts() {
+            const opts = [], seen = new Set();
+            ((moProfile && moProfile.products) || []).forEach(p => { if (p.product && !seen.has(p.product)) { seen.add(p.product); opts.push(p.product); } });
+            moCatalog.forEach(p => { const n = p.name_en || p.name_ar; if (n && !seen.has(n)) { seen.add(n); opts.push(p.sku ? `${n} [${p.sku}]` : n); } });
+            $('mo-products').innerHTML = opts.map(o => `<option value="${esc(o)}">`).join('');
+            const br = (moProfile && moProfile.branches) || [];
+            $('mo-branches').innerHTML = br.map(b => `<option value="${esc(b)}">`).join('');
+        }
+        function unitFor(product) {
+            const p = ((moProfile && moProfile.products) || []).find(x => x.product === product);
+            return (p && p.unit) || (moProfile && moProfile.default_unit) || 'Cartons';
+        }
+        window.moAddLine = function(branch) {
+            const br = (moProfile && moProfile.branches) || [];
+            const row = document.createElement('div');
+            row.className = 'mo-line keep-grid grid grid-cols-12 gap-2 items-end p-2 border rounded-lg bg-slate-50';
+            row.innerHTML = `
+                <div class="col-span-12 sm:col-span-3"><label class="text-[10px] text-gray-500">الفرع</label>
+                    <input class="mo-branch w-full p-2 border rounded-lg text-sm bg-white" list="mo-branches" value="${esc(branch || (br.length === 1 ? br[0] : ''))}" placeholder="${br.length ? 'اختر الفرع' : 'Main'}"></div>
+                <div class="col-span-12 sm:col-span-5"><label class="text-[10px] text-gray-500">الصنف</label>
+                    <input class="mo-product w-full p-2 border rounded-lg text-sm bg-white" list="mo-products" required></div>
+                <div class="col-span-4 sm:col-span-1"><label class="text-[10px] text-gray-500">الكمية</label>
+                    <input class="mo-qty w-full p-2 border rounded-lg text-sm bg-white" type="number" inputmode="decimal" min="0" step="any" required></div>
+                <div class="col-span-6 sm:col-span-2"><label class="text-[10px] text-gray-500">الوحدة</label>
+                    <input class="mo-unit w-full p-2 border rounded-lg text-sm bg-white" list="mo-units" value="Cartons"></div>
+                <div class="col-span-2 sm:col-span-1"><button type="button" aria-label="حذف الصنف" class="w-full p-2 text-red-600 border rounded-lg bg-white">✕</button></div>`;
+            row.querySelector('button').onclick = () => { row.remove(); moTotal(); };
+            row.querySelector('.mo-product').addEventListener('change', e => { row.querySelector('.mo-unit').value = unitFor(e.target.value); });
+            row.querySelector('.mo-qty').addEventListener('input', moTotal);
+            row.querySelector('.mo-unit').addEventListener('input', moTotal);
+            $('mo-lines').appendChild(row);
+        };
+        function moTotal() {
+            const t = {};
+            document.querySelectorAll('.mo-line').forEach(r => {
+                const q = parseFloat(r.querySelector('.mo-qty').value) || 0, u = r.querySelector('.mo-unit').value || 'Cartons';
+                if (q > 0) t[u] = (t[u] || 0) + q;
+            });
+            const parts = Object.entries(t).map(([u, q]) => `${q} ${u}`);
+            $('mo-total').textContent = parts.length ? 'الإجمالي: ' + parts.join(' + ') : '';
+        }
+        window.moTypeChanged = function() {
+            const cash = moType() === 'cash';
+            $('mo-registered').classList.toggle('hidden', cash);
+            $('mo-cash').classList.toggle('hidden', !cash);
+            if (cash) { moProfile = null; fillProducts(); } else moCustomerChanged();
+        };
+        window.moCustomerChanged = async function() {
+            const id = $('mo-customer').value;
+            moProfile = null;
+            if (id) {
+                try { moProfile = await (await fetch(`/api/customers/${id}/order-profile`)).json(); } catch (e) {}
+            }
+            fillProducts();
+        };
+        window.moCashPicked = function() {
+            const hit = moCash.find(c => c.company_name === $('mo-cash-name').value);
+            if (hit && hit.phone && !$('mo-cash-phone').value) $('mo-cash-phone').value = hit.phone;
+        };
+        window.resetManualOrder = function() {
+            $('mo-form').reset();
+            $('mo-date').value = tomorrow();
+            $('mo-lines').innerHTML = '';
+            moAddLine();
+            moTypeChanged();
+            moTotal();
+        };
+        window.initManualOrder = async function() {
+            if (!moReady) {
+                moReady = true;
+                const units = ['Cartons', 'Pieces', 'Packs', 'Trays', 'Kg'];
+                document.body.insertAdjacentHTML('beforeend', `<datalist id="mo-units">${units.map(u => `<option value="${u}">`).join('')}</datalist>`);
+                $('mo-date').value = tomorrow();
+                moAddLine();
+            }
+            try {
+                const [cs, cash, cat] = await Promise.all([fetch('/api/customers').then(r => r.json()),
+                    fetch('/api/orders/manual/cash-customers').then(r => r.json()), fetch('/api/products').then(r => r.json())]);
+                moCustomers = (cs || []).filter(c => c.account_type !== 'cash');
+                moCash = cash || []; moCatalog = cat || [];
+            } catch (e) {}
+            const keep = $('mo-customer').value;
+            $('mo-customer').innerHTML = '<option value="">— اختر العميل —</option>' + moCustomers.map(c =>
+                `<option value="${c.id}">${esc(c.company_name)}${c.brand_name ? ' (' + esc(c.brand_name) + ')' : ''}</option>`).join('');
+            $('mo-customer').value = keep;
+            $('mo-cash-list').innerHTML = moCash.map(c => `<option value="${esc(c.company_name)}">${esc(c.phone || '')}</option>`).join('');
+            moTypeChanged();
+        };
+        window.submitManualOrder = async function(ev) {
+            ev.preventDefault();
+            const type = moType(), out = $('mo-result');
+            const lines = [...document.querySelectorAll('.mo-line')].map(r => ({
+                branch: r.querySelector('.mo-branch').value.trim(), product: r.querySelector('.mo-product').value.trim(),
+                quantity: parseFloat(r.querySelector('.mo-qty').value) || 0, unit: r.querySelector('.mo-unit').value.trim()
+            })).filter(l => l.product && l.quantity > 0);
+            const show = (ok, html) => { out.className = 'p-4 rounded-xl text-sm ' + (ok ? 'bg-emerald-50 text-emerald-900 border border-emerald-200' : 'bg-red-50 text-red-800 border border-red-200'); out.innerHTML = html; };
+            if (type === 'registered' && !$('mo-customer').value) return show(false, 'اختر العميل أولاً.');
+            if (type === 'cash' && !$('mo-cash-name').value.trim()) return show(false, 'اكتب اسم العميل النقدي.');
+            if (!lines.length) return show(false, 'أضف صنفاً واحداً على الأقل بكمية أكبر من صفر.');
+            const body = {
+                order_type: type, customer_id: type === 'registered' ? Number($('mo-customer').value) : null,
+                cash_name: $('mo-cash-name').value, cash_phone: $('mo-cash-phone').value, delivery_date: $('mo-date').value,
+                lines, po_reference: $('mo-po').value, contact_name: $('mo-contact-name').value,
+                contact_phone: $('mo-contact-phone').value, location_url: $('mo-location').value, notes: $('mo-notes').value
+            };
+            const btn = $('mo-submit'); btn.disabled = true; btn.textContent = 'جارٍ الإرسال...';
+            try {
+                const res = await fetch('/api/orders/manual', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+                const data = await res.json();
+                if (!res.ok) return show(false, esc(data.detail || 'تعذر حفظ الطلب.'));
+                if (data.status === 'unchanged') return show(false, esc(data.message));
+                show(true, `<div class="font-bold">تم إرسال الطلب ${data.ref ? '<span dir="ltr">' + esc(data.ref) + '</span>' : ''}</div>
+                    <div class="text-xs mt-1">التسليم ${esc(data.delivery_date)} — ${data.routed_to === 'data_entry' ? 'وصل لموظف إدخال البيانات بانتظار رقم الطلب والاعتماد.' : 'أُرسل مباشرة إلى اللوجستيك (مسار إدخال البيانات غير مفعّل).'}</div>`);
+                const keepType = type;
+                resetManualOrder();
+                document.querySelector(`input[name="mo-type"][value="${keepType}"]`).checked = true;
+                moTypeChanged();
+                if (keepType === 'cash') initManualOrder();
+            } catch (e) {
+                show(false, 'تعذر الاتصال بالخادم. حاول مرة أخرى.');
+            } finally {
+                btn.disabled = false; btn.textContent = 'إرسال الطلب لإدخال البيانات';
+            }
+        };
+    })();
     </script>
 </body>
 </html>

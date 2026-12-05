@@ -107,6 +107,12 @@ Plus product catalogue, customer pricing, and management reports.
   to the old keyword parser.
 - WhatsApp: a linked session (creds.me) always reconnects with backoff; replies to @lid chats go to
   the real phone JID (senderPn) so they show on the phone. Exhibition/visitor chats: `visitor_chat.py`.
+- Manual orders (dashboard tab "إضافة طلب يدوي", `POST /api/orders/manual`): Registered Customer or
+  Cash Sales Order (unregistered customer saved as `customer_accounts.account_type='cash'`, reused by phone).
+  Extra batch fields (PO/LPO, contact, location, notes, `order_type`, `source='manual'`) show in the order
+  message; same data entry → finance → logistics path; digest/PDF tag cash orders.
+- Installable app (PWA): `/manifest.webmanifest`, `/sw.js` (never caches /api), app icons in `assets/`;
+  dashboard has a mobile drawer menu. Tests: `tests/test_manual_orders.py`.
 - Customer-specific prices; price snapshot stored at order time; price history kept.
 - Units converted to pieces / kg.
 

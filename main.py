@@ -26,7 +26,7 @@ import re
 import math
 import asyncio
 import random
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 from typing import Optional, List, Dict
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Response, Request, UploadFile, File, Form
@@ -882,6 +882,71 @@ def get_logo():
 def get_favicon():
     return FileResponse(os.path.join(ASSETS_DIR, "fdc-mark.png"), media_type="image/png",
                         headers={"Cache-Control": "public, max-age=86400"})
+
+# ----------------- تطبيق الجوال (PWA): تثبيت لوحة التحكم على الشاشة الرئيسية -----------------
+APP_MANIFEST = {
+    "name": "FDC Sales — لوحة التحكم",
+    "short_name": "FDC Sales",
+    "description": "Food Development Company sales & orders",
+    "lang": "ar", "dir": "rtl",
+    "start_url": "/?source=app", "scope": "/", "display": "standalone",
+    "background_color": "#F8FAFC", "theme_color": "#3A056A",
+    "icons": [
+        {"src": "/app-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+        {"src": "/app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+        {"src": "/app-icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+    ],
+    "shortcuts": [
+        {"name": "إضافة طلب يدوي", "url": "/?tab=manual-order", "icons": [{"src": "/app-icon-192.png", "sizes": "192x192"}]},
+        {"name": "الطلبيات", "url": "/?tab=smart-orders", "icons": [{"src": "/app-icon-192.png", "sizes": "192x192"}]},
+    ],
+}
+
+# عامل الخدمة: لا يخزّن أي بيانات API أبداً (بيانات الطلبات والعملاء تبقى على الخادم فقط)،
+# فقط واجهة اللوحة والأيقونات حتى يفتح التطبيق بسرعة، مع صفحة "لا يوجد اتصال" عند انقطاع الشبكة
+SERVICE_WORKER_JS = r"""
+const CACHE = 'fdc-shell-v1';
+const SHELL = ['/', '/app-icon-192.png', '/logo.png', '/favicon.png'];
+self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', e => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
+  if (e.request.mode === 'navigate') {
+    e.respondWith(fetch(e.request).then(r => { const copy = r.clone(); caches.open(CACHE).then(c => c.put('/', copy)); return r; })
+      .catch(() => caches.match('/').then(r => r || new Response('<meta charset=utf-8><p style="font-family:sans-serif;padding:2rem">لا يوجد اتصال بالإنترنت — حاول مرة أخرى.</p>', {headers: {'Content-Type': 'text/html; charset=utf-8'}}))));
+    return;
+  }
+  if (SHELL.includes(url.pathname)) e.respondWith(caches.match(e.request).then(r => r || fetch(e.request)));
+});
+"""
+
+
+@app.get("/manifest.webmanifest")
+def app_manifest():
+    return JSONResponse(APP_MANIFEST, media_type="application/manifest+json", headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.get("/sw.js")
+def service_worker():
+    return Response(SERVICE_WORKER_JS, media_type="application/javascript",
+                    headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+
+_APP_ICONS = {"/app-icon-192.png": "app-192.png", "/app-icon-512.png": "app-512.png",
+              "/app-icon-maskable-512.png": "app-maskable-512.png", "/apple-touch-icon.png": "apple-touch-icon.png"}
+
+
+@app.get("/app-icon-192.png")
+@app.get("/app-icon-512.png")
+@app.get("/app-icon-maskable-512.png")
+@app.get("/apple-touch-icon.png")
+def app_icon(request: Request):
+    return FileResponse(os.path.join(ASSETS_DIR, _APP_ICONS[request.url.path]), media_type="image/png",
+                        headers={"Cache-Control": "public, max-age=86400"})
+
 
 # ----------------- نماذج Pydantic -----------------
 class Verify2FAPayload(BaseModel):
@@ -1920,6 +1985,139 @@ async def _decide_submission(sid: int, approve: bool, payload: SubmissionDecisio
         conn.close()
     await dispatch_actions(actions)
     return {"status": "approved" if approve else "rejected"}
+
+
+class ManualOrderLine(BaseModel):
+    branch: str = ""
+    product: str
+    quantity: float
+    unit: str = ""
+
+
+class ManualOrderPayload(BaseModel):
+    order_type: str = "registered"          # registered | cash
+    customer_id: Optional[int] = None
+    cash_name: str = ""
+    cash_phone: str = ""
+    delivery_date: str = ""
+    lines: List[ManualOrderLine] = []
+    po_reference: str = ""
+    contact_name: str = ""
+    contact_phone: str = ""
+    location_url: str = ""
+    notes: str = ""
+
+
+def _digits(v: str) -> str:
+    d = re.sub(r"\D", "", v or "")
+    return ("968" + d) if len(d) == 8 else d   # رقم عماني محلي من 8 خانات
+
+
+@app.get("/api/orders/manual/cash-customers")
+def list_cash_customers():
+    conn = get_db_connection()
+    if not conn:
+        raise HTTPException(status_code=500, detail="Database unreachable")
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT id, company_name, phone FROM customer_accounts
+                           WHERE account_type = 'cash' ORDER BY company_name;""")
+            return cur.fetchall()
+    finally:
+        conn.close()
+
+
+@app.post("/api/orders/manual")
+async def create_manual_order(payload: ManualOrderPayload):
+    """
+    إدخال طلب يدوياً من لوحة التحكم:
+    - عميل مسجل: يُختار من قائمة العملاء وفروعه
+    - بيع نقدي: عميل غير مسجل؛ يُنشأ له سجل بسيط (أو يُعاد استخدامه برقم الهاتف) حتى تبقى قاعدة
+      "طلب واحد لكل عميل لكل تاريخ تسليم" والتقارير تعمل كالمعتاد
+    ثم يمر الطلب بنفس المسار: إدخال البيانات ← المالية ← اللوجستيك
+    """
+    otype = "cash" if payload.order_type == "cash" else "registered"
+    lines = [l for l in payload.lines if l.product.strip() and l.quantity > 0]
+    if not lines:
+        raise HTTPException(status_code=400, detail="أضف صنفاً واحداً على الأقل بكمية أكبر من صفر")
+    if payload.delivery_date:
+        try:
+            d = date.fromisoformat(payload.delivery_date[:10])
+        except ValueError:
+            raise HTTPException(status_code=400, detail="تاريخ التسليم غير صحيح")
+        today = order_engine.today_local()
+        if not (today - timedelta(days=1) <= d <= today + timedelta(days=30)):
+            raise HTTPException(status_code=400, detail="تاريخ التسليم يجب أن يكون خلال 30 يوماً")
+    conn = get_db_connection()
+    if not conn:
+        raise HTTPException(status_code=500, detail="Database unreachable")
+    try:
+        with conn.cursor() as cur:
+            if otype == "registered":
+                if not payload.customer_id:
+                    raise HTTPException(status_code=400, detail="اختر العميل")
+                cur.execute("SELECT * FROM customer_accounts WHERE id = %s;", (payload.customer_id,))
+                customer = cur.fetchone()
+                if not customer:
+                    raise HTTPException(status_code=404, detail="العميل غير موجود")
+            else:
+                name, phone = payload.cash_name.strip()[:150], _digits(payload.cash_phone)[:30]
+                if not name:
+                    raise HTTPException(status_code=400, detail="اكتب اسم العميل النقدي")
+                customer = None
+                if payload.customer_id:
+                    cur.execute("SELECT * FROM customer_accounts WHERE id = %s AND account_type = 'cash';",
+                                (payload.customer_id,))
+                    customer = cur.fetchone()
+                if not customer and phone:
+                    cur.execute("SELECT * FROM customer_accounts WHERE account_type = 'cash' AND phone = %s LIMIT 1;", (phone,))
+                    customer = cur.fetchone()
+                if not customer:
+                    cur.execute("""SELECT * FROM customer_accounts WHERE account_type = 'cash'
+                                   AND lower(company_name) = lower(%s) AND coalesce(phone,'') IN ('', %s) LIMIT 1;""",
+                                (name, phone))
+                    customer = cur.fetchone()
+                if not customer:
+                    cur.execute("""INSERT INTO customer_accounts (company_name, sector, contact_person, phone, status, account_type, notes)
+                                   VALUES (%s, 'Cash Sales', %s, %s, 'نشط', 'cash', 'Created from manual cash order')
+                                   RETURNING *;""",
+                                (name, payload.contact_name.strip()[:150] or name, phone))
+                    customer = cur.fetchone()
+
+            profile = order_engine.load_profile(cur, customer["id"])
+            proposal = {
+                "kind": "new_order",
+                "delivery_date": payload.delivery_date,
+                # الفروع تُكتب كما أدخلها الموظف؛ لا تسجيل تلقائي لفروع جديدة
+                "keep_unknown_branches": True,
+                "lines": [{"branch": l.branch.strip() or "Main",
+                           "product": re.sub(r"\s*\[[A-Za-z0-9\-]+\]\s*$", "", l.product.strip()),
+                           "quantity": l.quantity, "unit": l.unit.strip()} for l in lines],
+            }
+            change = order_engine.apply_proposal(cur, customer, profile, proposal, f"manual-{uuid.uuid4().hex[:12]}")
+            delivery = order_engine.resolve_delivery_date(payload.delivery_date, profile)
+            cur.execute("""UPDATE order_batches SET order_type = %s, po_reference = %s, order_notes = %s,
+                               contact_name = %s, contact_phone = %s, location_url = %s, source = 'manual'
+                           WHERE customer_id = %s AND delivery_date = %s RETURNING id;""",
+                        (otype, payload.po_reference.strip()[:80], payload.notes.strip()[:1000],
+                         payload.contact_name.strip()[:150],
+                         _digits(payload.contact_phone)[:30] or (customer.get("phone") or "" if otype == "cash" else ""),
+                         payload.location_url.strip()[:500], customer["id"], delivery))
+            batch_row = cur.fetchone()
+            if not change:
+                conn.commit()
+                return {"status": "unchanged", "customer_id": customer["id"], "batch_id": batch_row and batch_row["id"],
+                        "message": "الطلب مطابق لطلب موجود لنفس التاريخ — لم يتغير شيء"}
+            actions = order_engine._dispatch_change(cur, customer, change, _current_logistics_target(cur))
+            cur.execute("SELECT id FROM order_submissions WHERE batch_id = %s ORDER BY id DESC LIMIT 1;", (change["batch_id"],))
+            sub = cur.fetchone()
+        conn.commit()
+    finally:
+        conn.close()
+    await dispatch_actions(actions)
+    return {"status": "created", "customer_id": customer["id"], "batch_id": change["batch_id"],
+            "delivery_date": str(change["delivery_date"]), "ref": f"FD-{sub['id']}" if sub else None,
+            "routed_to": "data_entry" if sub else "logistics", "lines": change["after"]}
 
 
 @app.post("/api/orders/submissions/{sid}/approve")
