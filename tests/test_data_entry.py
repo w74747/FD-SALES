@@ -194,7 +194,7 @@ with TestClient(m.app) as c:
     r = wh(c, DE, "Data Entry", "approved", "E2", quoted_message_id="e1", quoted_text=de)
     lg = to(r, LOG)
     check("English 'approved' works; logistics gets ARABIC message (its own language)",
-          lg and "طلب جديد" in lg[0] and "رقم الطلب:* BKLSO-202602343" in lg[0] and "✅ *معتمد*" in lg[0] and "approved and sent to logistics" in to(r, DE)[0])
+          lg and "طلب جديد" in lg[0] and "رقم الطلب:* BKLSO-202602343" in lg[0] and "*معتمد*" in lg[0] and "✅" not in lg[0] and "approved and sent to logistics" in to(r, DE)[0])
     print("   ", lg[0].replace("\n", "\n    "))
     r = wh(c, DE, "Data Entry", "approved", "E3", quoted_message_id="e1", quoted_text=de)
     check("English 'already approved' ack", "already approved" in to(r, DE)[0])

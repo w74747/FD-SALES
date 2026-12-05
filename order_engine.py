@@ -718,7 +718,7 @@ def format_logistics_message(customer: dict, change: dict, ref: Optional[str] = 
 
     body = []
     for branch, items in _group_by_branch(after).items():
-        body.append(f"📍 *{branch}*")
+        body.append(f"*{branch}*")
         body += [f"   • {i['product']}: {_qty(i['quantity'])} {i['unit']}" for i in items]
     current = "\n".join(body)
     total = f"{T('total')} {_totals(after, change.get('totals'), lang)}"
@@ -731,12 +731,12 @@ def format_logistics_message(customer: dict, change: dict, ref: Optional[str] = 
     changes = []
     for key, l in now.items():
         if key not in prev:
-            changes.append(f"   ➕ {l['branch']} – {l['product']}: {_qty(l['quantity'])} {l['unit']}")
+            changes.append(f"   {T('ch_added')} {l['branch']} – {l['product']}: {_qty(l['quantity'])} {l['unit']}")
         elif float(prev[key]["quantity"]) != float(l["quantity"]):
-            changes.append(f"   ✏️ {l['branch']} – {l['product']}: {_qty(float(prev[key]['quantity']))} → {_qty(l['quantity'])} {l['unit']}")
+            changes.append(f"   {T('ch_changed')} {l['branch']} – {l['product']}: {_qty(float(prev[key]['quantity']))} → {_qty(l['quantity'])} {l['unit']}")
     for key, l in prev.items():
         if key not in now:
-            changes.append(f"   ❌ {l['branch']} – {l['product']}: {T('removed')}")
+            changes.append(f"   {T('ch_removed')} {l['branch']} – {l['product']}")
     return (f"{head('order_update')}\n{sep}\n{T('changes')}\n" + "\n".join(changes) +
             f"\n{sep}\n{T('full_now')}\n{current}\n{sep}\n{total}\n{ref_block}")
 

@@ -154,18 +154,18 @@ with TestClient(m.app) as c:
     check("table photo sent to the vision model as an image block", AI_CALLS and AI_CALLS[-1]["vision"] and AI_CALLS[-1]["blocks"][0] == "image")
     check("aliases reached the AI (5\" => Burger Bun 5in)", 'Burger Bun 5in' in AI_CALLS[-1]["prompt"])
     lg = logistics(r)[0]
-    check("photo -> NEW ORDER, 9 branches, alias mapped to our product names", lg.count("📍") == 9 and "Burger Bun 5in (3pc/pkt): 450 Packets" in lg)
+    check("photo -> NEW ORDER, 9 branches, alias mapped to our product names", lg.count("\n*KUCU") == 9 and "Burger Bun 5in (3pc/pkt): 450 Packets" in lg)
     SCRIPT.pop("__IMAGE__")
     SCRIPT["Additional:\nCity centre sohar\n12nch - 5packets\n\nThursday order."] = {"kind": "addition", "delivery_date": "2026-11-19", "confidence": 0.9, "needs_confirmation": False, "ambiguity": "none", "customer_language": "en",
                                                                                      "lines": [{"branch": "City centre sohar", "product": "12nch", "quantity": 5, "unit": "Packets"}]}
     r = wh(c, KU, "MAA Diaan (operation)", "Additional:\nCity centre sohar\n12nch - 5packets\n\nThursday order.", "K2", quoted_message_id="K1", quoted_text="[image]")
     upd = logistics(r)[0]; print("   ", upd.split("*Full order now:*")[0].replace("\n", "\n    "))
-    check("'Additional' -> ORDER UPDATE with only the change (+5 12nch at City Centre Sohar)", "ORDER UPDATE" in upd and "➕ KUCU CITYCENTRE SOHAR – Sub Roll 12in (2pc/pkt): 5 Packets" in upd)
+    check("'Additional' -> ORDER UPDATE with only the change (+5 12nch at City Centre Sohar)", "ORDER UPDATE" in upd and "Added: KUCU CITYCENTRE SOHAR – Sub Roll 12in (2pc/pkt): 5 Packets" in upd)
     SCRIPT["Boss.\nKucu barka.\n2.75 (4pc/pkt) - 5 packets only pls."] = {"kind": "modification", "delivery_date": "2026-11-19", "confidence": 0.9, "needs_confirmation": False, "ambiguity": "none", "customer_language": "en",
                                                                              "lines": [{"branch": "Kucu barka", "product": "2.75 4pc", "quantity": 5, "unit": "Packets"}]}
     r = wh(c, KU, "MAA Diaan (operation)", "Boss.\nKucu barka.\n2.75 (4pc/pkt) - 5 packets only pls.", "K3", quoted_message_id="K1", quoted_text="[image]")
     upd = logistics(r)[0]
-    check("'5 packets only' -> modification 20 → 5 (not added)", "✏️ KUCU BARKA – Slider 2.75in (4pc/pkt): 20 → 5 Packets" in upd)
+    check("'5 packets only' -> modification 20 → 5 (not added)", "Changed: KUCU BARKA – Slider 2.75in (4pc/pkt): 20 → 5 Packets" in upd)
 
     # 5) "Please confirm if possible" -> availability: rep only, no question in group
     SCRIPT["Kucu sohargate\n5nch - 140 packets.\nPlease confirm if possible."] = {"kind": "new_order", "delivery_date": "2026-11-20", "confidence": 0.9, "needs_confirmation": True, "ambiguity": "availability", "customer_language": "en",
@@ -186,7 +186,7 @@ with TestClient(m.app) as c:
 
     # 7) deleting a message removes its lines
     r = wh(c, KU, "MAA Diaan (operation)", "", "K2", event_type="MESSAGE_DELETED")
-    check("deleted 'Additional' message -> UPDATE removing that line", logistics(r) and "❌ KUCU CITYCENTRE SOHAR – Sub Roll 12in (2pc/pkt): removed" in logistics(r)[0])
+    check("deleted 'Additional' message -> UPDATE removing that line", logistics(r) and "Removed: KUCU CITYCENTRE SOHAR – Sub Roll 12in (2pc/pkt)" in logistics(r)[0])
 
     # 8) dashboard batches + analytics stay consistent
     batches = c.get("/api/orders/batches").json()
