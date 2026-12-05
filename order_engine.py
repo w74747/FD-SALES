@@ -695,13 +695,17 @@ def format_logistics_message(customer: dict, change: dict, ref: Optional[str] = 
     T = lambda key, **kw: i18n.t(key, lang, **kw)
     after, snapshot = change["after"], change["snapshot"] or []
     d: date = change["delivery_date"]
-    header_name = customer["company_name"] + (f" ({customer['brand_name']})" if customer.get("brand_name") else "")
-    date_line = f"{T('delivery')} {i18n.fmt_date(d, lang)}" + "".join("\n" + x for x in (extra_lines or []))
-    ref_line = f"{T('ref')} {ref or 'B-' + str(change['batch_id'])}" + (f"\n{footer}" if footer else "")
     sep = "----------------------------------------"
+    # الترويسة: نوع الرسالة في سطر مستقل، ثم الاسم التجاري للعميل، ثم العلامة التجارية بين قوسين
+    name_block = customer["company_name"] + (f"\n({customer['brand_name']})" if customer.get("brand_name") else "")
+    info = "\n".join([f"{T('delivery')} {i18n.fmt_date(d, lang)}"] + list(extra_lines or []))
+    ref_block = f"{sep}\n{T('ref')} {ref or 'B-' + str(change['batch_id'])}" + (f"\n{footer}" if footer else "")
+
+    def head(key: str) -> str:
+        return f"|{T(key)} |\n\n{name_block}\n{info}"
 
     if not after:
-        return f"{T('order_cancelled')} | {header_name}\n{date_line}\n{sep}\n{T(cancel_note)}\n{ref_line}"
+        return f"{head('order_cancelled')}\n{sep}\n{T(cancel_note)}\n{ref_block}"
 
     body = []
     for branch, items in _group_by_branch(after).items():
@@ -711,7 +715,7 @@ def format_logistics_message(customer: dict, change: dict, ref: Optional[str] = 
     total = f"{T('total')} {_totals(after, change.get('totals'), lang)}"
 
     if not snapshot:
-        return f"{T('new_order')} | {header_name}\n{date_line}\n{sep}\n{current}\n{sep}\n{total}\n{ref_line}"
+        return f"{head('new_order')}\n{sep}\n{current}\n{sep}\n{total}\n{ref_block}"
 
     prev = {(l["branch"], l["product"]): l for l in snapshot}
     now = {(l["branch"], l["product"]): l for l in after}
@@ -724,8 +728,8 @@ def format_logistics_message(customer: dict, change: dict, ref: Optional[str] = 
     for key, l in prev.items():
         if key not in now:
             changes.append(f"   ❌ {l['branch']} – {l['product']}: {T('removed')}")
-    return (f"{T('order_update')} | {header_name}\n{date_line}\n{sep}\n{T('changes')}\n" + "\n".join(changes) +
-            f"\n{sep}\n{T('full_now')}\n{current}\n{total}\n{ref_line}")
+    return (f"{head('order_update')}\n{sep}\n{T('changes')}\n" + "\n".join(changes) +
+            f"\n{sep}\n{T('full_now')}\n{current}\n{sep}\n{total}\n{ref_block}")
 
 
 def mark_dispatched(cur, change: dict):

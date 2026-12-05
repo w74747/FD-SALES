@@ -96,7 +96,7 @@ def submit_change(cur, customer: dict, change: dict, entry_target: str, logistic
     sid = cur.fetchone()["id"]
 
     elang, llang = oe.data_entry_language(cur), oe.logistics_language(cur)
-    extra = [i18n.t("for_entry", elang, kind=_kind(kind, elang))]
+    extra = []
     if batch["erp_order_no"]:
         extra.append(i18n.t("order_no", elang, no=batch["erp_order_no"]))
     extra += oe.review_lines(change.get("review"), elang)
