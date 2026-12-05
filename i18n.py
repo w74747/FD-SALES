@@ -35,9 +35,9 @@ def fmt_date(d: date, lang: str) -> str:
 
 M = {
     # ---------- رسالة الطلب (اللوجستيك وإدخال البيانات) ----------
-    "new_order": {"en": "📦 *NEW ORDER*", "ar": "📦 *طلب جديد*"},
-    "order_update": {"en": "🔄 *ORDER UPDATE*", "ar": "🔄 *تحديث طلب*"},
-    "order_cancelled": {"en": "🚫 *ORDER CANCELLED*", "ar": "🚫 *إلغاء طلب*"},
+    "new_order": {"en": "*NEW ORDER*", "ar": "*طلب جديد*"},
+    "order_update": {"en": "*ORDER UPDATE*", "ar": "*تحديث طلب*"},
+    "order_cancelled": {"en": "*ORDER CANCELLED*", "ar": "*إلغاء طلب*"},
     "delivery": {"en": "🗓 *Delivery:*", "ar": "🗓 *التسليم:*"},
     "total": {"en": "*Total:*", "ar": "*الإجمالي:*"},
     "changes": {"en": "*Changes:*", "ar": "*التغييرات:*"},

@@ -185,7 +185,9 @@ with TestClient(m.app) as c:
     SCRIPT["7 boxes"] = order(7, date="2026-12-08")
     r = wh(c, G2, "ND", "7 boxes", "B5")
     de = to(r, DE)[0]
-    check("English data-entry message", "NEW ORDER" in de and "For system entry" in de and "reply to this message" in de and "Delivery:" in de)
+    check("English data-entry message in the new layout (|NEW ORDER| title, name on its own line, separator before Ref)",
+          de.startswith("|*NEW ORDER* |\n\nND Burg\n") and "reply to this message" in de and "Delivery:" in de
+          and "----------------------------------------\nRef: FD-" in de and "For system entry" not in de)
     print("   ", de.replace("\n", "\n    "))
     r = wh(c, DE, "Data Entry", "BKLSO - 202602343", "E1", quoted_message_id="e1", quoted_text=de)
     check("English ack after number", "awaiting finance approval" in to(r, DE)[0] and "BKLSO-202602343" in to(r, DE)[0])
