@@ -80,8 +80,7 @@ def _instructions(kind: str, lang: str) -> str:
 
 def submit_change(cur, customer: dict, change: dict, entry_target: str, logistics_target: str) -> list:
     """يُستدعى بدل الإرسال المباشر للوجستيك عند تفعيل مسار إدخال البيانات"""
-    cur.execute("SELECT entry_snapshot, dispatched_snapshot, erp_order_no FROM order_batches WHERE id = %s FOR UPDATE;",
-                (change["batch_id"],))
+    cur.execute("SELECT * FROM order_batches WHERE id = %s FOR UPDATE;", (change["batch_id"],))
     batch = cur.fetchone()
     entry = batch["entry_snapshot"] or []
     after = change["after"]
@@ -99,6 +98,7 @@ def submit_change(cur, customer: dict, change: dict, entry_target: str, logistic
     extra = []
     if batch["erp_order_no"]:
         extra.append(i18n.t("order_no", elang, no=batch["erp_order_no"]))
+    extra += oe.batch_meta_lines(batch, elang)
     extra += oe.review_lines(change.get("review"), elang)
     text = oe.format_logistics_message(customer, dict(change, snapshot=entry), ref=f"FD-{sid}", extra_lines=extra,
                                        footer=_instructions(kind, elang), lang=elang, cancel_note="cancel_note_entry")
@@ -338,7 +338,7 @@ def list_submissions(cur, scope: str = "open", limit: int = 100) -> list:
 def digest_items(cur) -> list:
     """الطلبات المعتمدة التي لم تُبلَّغ للوجستيك بعد: آخر نسخة معتمدة لكل طلبية"""
     cur.execute("""
-        SELECT DISTINCT ON (s.batch_id) s.id, s.batch_id, s.kind, s.lines, s.erp_order_no, b.erp_order_no AS batch_erp,
+        SELECT DISTINCT ON (s.batch_id) s.id, s.batch_id, s.kind, s.lines, s.erp_order_no, b.erp_order_no AS batch_erp, b.order_type,
                b.delivery_date, b.dispatched_snapshot, c.company_name, c.brand_name
         FROM order_submissions s JOIN order_batches b ON b.id = s.batch_id JOIN customer_accounts c ON c.id = s.customer_id
         WHERE s.status = 'approved' AND s.logistics_sent_at IS NULL
@@ -367,6 +367,8 @@ def build_digest(cur, lang: str) -> tuple:
     rows = []
     for n, i in enumerate(to_send, 1):
         name = i["company_name"] + (f" ({i['brand_name']})" if i.get("brand_name") else "")
+        if i.get("order_type") == "cash":
+            name += f" — {i18n.t('mo_type_cash', lang)}"
         rows.append(f"{n}. *{name}* — {i['order_no']}\n    {T('dg_delivery')} {i18n.fmt_date(i['delivery_date'], lang)} — {T('dg_' + i['state'])}")
     text = (f"{T('dg_title', date=i18n.fmt_date(oe.now_local().date(), lang))}\n{T('dg_count', n=len(to_send))}\n"
             "----------------------------------------\n" + "\n".join(rows) +

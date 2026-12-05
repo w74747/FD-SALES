@@ -143,6 +143,14 @@ M = {
     "em_entry_hint": {"en": "approve by replying to the WhatsApp order message, or from the dashboard.",
                       "ar": "الاعتماد بالرد على رسالة الطلب في الواتساب، أو من لوحة التحكم."},
     "em_details": {"en": "Order details", "ar": "تفاصيل الطلبات"},
+    # ---------- الطلبات اليدوية ----------
+    "mo_type": {"en": "🏷 *Order type:* {type}", "ar": "🏷 *نوع الطلب:* {type}"},
+    "mo_type_cash": {"en": "Cash Sales Order", "ar": "طلب بيع نقدي"},
+    "mo_type_registered": {"en": "Registered Customer", "ar": "عميل مسجل"},
+    "mo_po": {"en": "📄 *PO / LPO:* {po}", "ar": "📄 *أمر الشراء (LPO):* {po}"},
+    "mo_contact": {"en": "📞 *Contact:* {contact}", "ar": "📞 *جهة الاتصال:* {contact}"},
+    "mo_location": {"en": "🗺 *Location:* {url}", "ar": "🗺 *الموقع:* {url}"},
+    "mo_notes": {"en": "📝 *Notes:* {notes}", "ar": "📝 *ملاحظات:* {notes}"},
     "ex_file_link": {"en": "📎 You can download our catalogue here: {link}", "ar": "📎 يمكنك تحميل الكتالوج من هنا: {link}"},
     "ex_ask_intro": {"en": "Could you kindly share your name and your company's name? 🌷", "ar": "لطفاً، ممكن تعرّفنا باسمك واسم شركتك؟ 🌷"},
 

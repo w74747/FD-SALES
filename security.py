@@ -50,6 +50,12 @@ PUBLIC_PATHS = {
     "/catalog",  # كتالوج المعرض: رابط بديل يُرسل للزائر إذا تعذّر إرسال الملف نفسه
     "/logo.png",
     "/favicon.png",
+    "/manifest.webmanifest",
+    "/sw.js",
+    "/app-icon-192.png",
+    "/app-icon-512.png",
+    "/app-icon-maskable-512.png",
+    "/apple-touch-icon.png",
     "/healthz",
     "/api/auth/status",
     "/api/auth/2fa/verify",
