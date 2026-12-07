@@ -130,6 +130,12 @@ with TestClient(m.app) as c:
     check("unquoted reply with 2 open orders -> asks to reply on the order message, sends nothing", not to(r, LOG) and "الرد على رسالة الطلب" in to(r, DE)[0])
     r = wh(c, DE, "Data Entry", "شكراً", "D8")
     check("chit-chat in data-entry chat is ignored", r["status"] == "DATA_ENTRY_IGNORED" and not r["actions"])
+    # النقاش في المجموعة حتى لو كان رداً على رسالة الطلب: صمت تام
+    for i, txt in enumerate(["Do you have price list", "Can we deliver 500 pcs tomorrow morning instead of evening?",
+                             "هل الطلب معتمد؟", "please check with the customer about the 12 cartons before entering it ok"]):
+        r = wh(c, DE, "FD Mosim", txt, f"D8q{i}", quoted_text=msgA)
+        check(f"discussion replying to an order message is ignored silently: «{txt[:30]}»",
+              r["status"] == "DATA_ENTRY_IGNORED" and not r["actions"])
 
     # 10) finance rejects -> admin alerted, nothing to logistics
     r = wh(c, DE, "Data Entry", "غير معتمد - رصيد العميل متجاوز", "D9", quoted_message_id="x5", quoted_text=msgB)
