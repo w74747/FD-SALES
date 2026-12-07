@@ -132,6 +132,22 @@ def _parse(text: str) -> dict:
             "approved": (not rejected) and bool(APPROVE_RE.search(t)), "done": bool(DONE_RE.search(t)), "text": t.strip()}
 
 
+def _is_reply(p: dict) -> bool:
+    """
+    هل الرسالة رد إجرائي على الطلب (رقم الطلب / معتمد / مرفوض / تم) أم نقاش عادي في المجموعة؟
+    النقاش (أسئلة، استفسارات، جمل طويلة) يُتجاهل بصمت حتى لو كان رداً على رسالة الطلب.
+    الرد الإجرائي قصير عادةً: «BKLSO-202602343»، «12345 معتمد»، «approved»، «تم الإلغاء».
+    """
+    if not (p["erp"] or p["approved"] or p["rejected"] or p["done"]):
+        return False
+    t = p["text"]
+    if "?" in t or "؟" in t:
+        return False
+    rest = ERP_RE.sub(" ", t) if p["erp"] else t
+    words = [w for w in re.split(r"[\s,.!:;|\-]+", rest) if w]
+    return len(words) <= 6
+
+
 def _normalize_erp(raw: str) -> str:
     """BKLSO - 202602343 / bklso202602343 / BKLSO 202602343 ← BKLSO-202602343"""
     m = re.fullmatch(r"([A-Za-z]{2,8})\s*[-/#]?\s*(\d.*)", raw.strip())
@@ -159,16 +175,16 @@ def handle_data_entry_message(conn, msg, logistics_target: str) -> dict:
     """رسالة في محادثة إدخال البيانات: ربطها بالطلب (من الرسالة المقتبسة) ثم تسجيل الرقم أو الاعتماد"""
     chat_id = msg.chat_id.strip()
     p = _parse(msg.message_text)
-    has_signal = bool(p["erp"] or p["approved"] or p["rejected"] or p["done"])
     by = f"data-entry:{msg.sender_name or msg.sender_phone}"[:150]
     actions = []
     with conn.cursor() as cur:
         lang = oe.data_entry_language(cur)
         ref = REF_RE.search((msg.quoted_text or "").translate(_DIGITS)) or REF_RE.search((msg.message_text or "").translate(_DIGITS))
+        # الصمت هو الأصل: أي نقاش في المجموعة (حتى لو كان رداً على رسالة الطلب) لا يرد عليه البوت
+        if not _is_reply(p):
+            return {"status": "DATA_ENTRY_IGNORED", "actions": []}
         sub = _get_submission(cur, int(ref.group(1))) if ref else None
         if not sub:
-            if not has_signal:
-                return {"status": "DATA_ENTRY_IGNORED", "actions": []}
             open_subs = _open_submissions(cur)
             if len(open_subs) == 1 and not msg.quoted_text:
                 sub = open_subs[0]
