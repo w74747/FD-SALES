@@ -96,6 +96,7 @@ let qrTimeoutCycles = 0;
 let reconnectAttempts = 0;
 let consecutiveDisconnects = 0;
 let replacedRetries = 0;
+let badSessionRetries = 0;
 let lastHealthyAt = null;      // آخر مرة ردّ فيها خادم واتساب على فحص الاتصال
 let watchdogFailures = 0;
 
@@ -318,9 +319,18 @@ async function startOperationsWhatsApp() {
 
         console.log(`[Operations WA] Closed. Code: ${statusCode}. Has session: ${isRegistered}. Consecutive: ${consecutiveDisconnects}`);
 
-        // 1) تسجيل خروج من الهاتف أو جلسة تالفة: مسح الجلسة وتوليد QR جديد
+        // 1-أ) "جلسة تالفة" قد تكون خطأً عابراً من خادم واتساب: نعيد المحاولة 3 مرات قبل مسح الجلسة
+        if (statusCode === DisconnectReason.badSession && badSessionRetries < 3) {
+          badSessionRetries++;
+          console.log(`[Operations WA] Bad session reported. Retrying before clearing (${badSessionRetries}/3).`);
+          sessions.operations.status = 'connecting';
+          setTimeout(startOperationsWhatsApp, 10000 * badSessionRetries);
+          return;
+        }
+        // 1) تسجيل خروج من الهاتف أو جلسة تالفة فعلاً: مسح الجلسة وتوليد QR جديد
         if (statusCode === DisconnectReason.loggedOut || statusCode === DisconnectReason.badSession) {
-          console.log('[Operations WA] Logged out / bad session. Clearing credentials for a fresh QR.');
+          badSessionRetries = 0;
+          console.log(`[Operations WA] Logged out / bad session (code ${statusCode}). Clearing credentials for a fresh QR.`);
           try {
             fs.rmSync(authFolder, { recursive: true, force: true });
             await coreApi.delete('/api/internal/session-snapshot/operations_main');
@@ -374,6 +384,7 @@ async function startOperationsWhatsApp() {
         reconnectAttempts = 0;
         qrTimeoutCycles = 0;
         watchdogFailures = 0;
+        badSessionRetries = 0;
         lastHealthyAt = new Date().toISOString();
         setTimeout(() => { if (sessions.operations.connected) replacedRetries = 0; }, 600000);
         sessions.operations.status = 'connected';
