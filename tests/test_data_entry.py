@@ -197,9 +197,10 @@ with TestClient(m.app) as c:
     print("   ", de.replace("\n", "\n    "))
     r = wh(c, DE, "Data Entry", "BKLSO - 202602343", "E1", quoted_message_id="e1", quoted_text=de)
     check("English ack after number", "awaiting finance approval" in to(r, DE)[0] and "BKLSO-202602343" in to(r, DE)[0])
-    r = wh(c, DE, "Data Entry", "approved", "E2", quoted_message_id="e1", quoted_text=de)
+    # التسلسل الفعلي لموظف الإدخال: يرد بـ «approved» على رسالته هو التي فيها رقم الطلب (لا على رسالة الطلب)
+    r = wh(c, DE, "Data Entry", "approved", "E2", quoted_message_id="E1", quoted_text="BKLSO - 202602343")
     lg = to(r, LOG)
-    check("English 'approved' works; logistics gets ARABIC message (its own language)",
+    check("'approved' replying to own order-number message is linked to the order; logistics gets ARABIC message (its own language)",
           lg and "طلب جديد" in lg[0] and "رقم الطلب:* BKLSO-202602343" in lg[0] and "*معتمد*" in lg[0] and "✅" not in lg[0] and "approved and sent to logistics" in to(r, DE)[0])
     print("   ", lg[0].replace("\n", "\n    "))
     r = wh(c, DE, "Data Entry", "approved", "E3", quoted_message_id="e1", quoted_text=de)

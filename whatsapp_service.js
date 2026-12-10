@@ -95,6 +95,37 @@ const MAX_QR_CYCLES = parseInt(process.env.WA_MAX_QR_CYCLES || '3', 10);
 let qrTimeoutCycles = 0;
 let reconnectAttempts = 0;
 let consecutiveDisconnects = 0;
+let replacedRetries = 0;
+let lastHealthyAt = null;      // آخر مرة ردّ فيها خادم واتساب على فحص الاتصال
+let watchdogFailures = 0;
+
+// فحص صحة الاتصال: أحياناً يبقى الجهاز "مربوطاً" في تطبيق واتساب بينما المقبس متوقف بصمت
+// (لا رسائل تصل ولا تخرج). كل 90 ثانية نرسل ping لخادم واتساب؛ فشلان متتاليان = إعادة اتصال إجبارية.
+const WATCHDOG_MS = 90000;
+setInterval(async () => {
+  const sock = sessions.operations.sock;
+  if (!sock || !sessions.operations.connected) { watchdogFailures = 0; return; }
+  try {
+    await Promise.race([
+      sock.query({ tag: 'iq', attrs: { to: 's.whatsapp.net', type: 'get', xmlns: 'w:p' }, content: [{ tag: 'ping', attrs: {} }] }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('ping timeout')), 20000))
+    ]);
+    watchdogFailures = 0;
+    lastHealthyAt = new Date().toISOString();
+  } catch (e) {
+    watchdogFailures++;
+    console.log(`[Operations WA] Watchdog ping failed (${watchdogFailures}): ${e.message}`);
+    if (watchdogFailures >= 2) {
+      watchdogFailures = 0;
+      console.log('[Operations WA] Connection is stale. Forcing reconnect.');
+      sessions.operations.connected = false;
+      sessions.operations.status = 'connecting';
+      try { sock.end(new Error('watchdog: stale connection')); } catch (err) {}
+      // احتياط: إن لم يصل حدث الإغلاق خلال 15 ثانية نبدأ اتصالاً جديداً بأنفسنا
+      setTimeout(() => { if (!sessions.operations.connected && !sessions.operations.isStarting) startOperationsWhatsApp(); }, 15000);
+    }
+  }
+}, WATCHDOG_MS);
 const messageStore = new Map();
 const recentGroupLocations = new Map();
 
@@ -301,11 +332,21 @@ async function startOperationsWhatsApp() {
           return;
         }
 
-        // 2) فُتحت الجلسة من جهاز/خادم آخر: لا نعيد الاتصال حتى لا يطرد كل منهما الآخر
+        // 2) فُتحت الجلسة من خادم آخر. يحدث غالباً أثناء النشر: النسخة القديمة والجديدة تعملان معاً لثوانٍ،
+        //    ثم تُغلق القديمة فيبقى البوت متوقفاً والهاتف يظهره "مربوطاً". نعيد المحاولة بتأخير متزايد،
+        //    وبعد 6 محاولات نتوقف حتى لا يتبادل خادمان حقيقيان الطرد بلا نهاية.
         if (statusCode === DisconnectReason.connectionReplaced) {
-          console.log('[Operations WA] Session replaced by another client. Paused until requested from dashboard.');
-          sessions.operations.status = 'replaced';
-          sessions.operations.qr = null;
+          replacedRetries++;
+          if (replacedRetries > 6) {
+            console.log('[Operations WA] Session replaced repeatedly by another client. Paused until requested from dashboard.');
+            sessions.operations.status = 'replaced';
+            sessions.operations.qr = null;
+            return;
+          }
+          const delay = [20, 45, 90, 180, 300, 600][replacedRetries - 1] * 1000;
+          sessions.operations.status = 'connecting';
+          console.log(`[Operations WA] Session replaced by another client. Retrying in ${delay / 1000}s (${replacedRetries}/6).`);
+          setTimeout(startOperationsWhatsApp, delay);
           return;
         }
 
@@ -332,6 +373,9 @@ async function startOperationsWhatsApp() {
         consecutiveDisconnects = 0;
         reconnectAttempts = 0;
         qrTimeoutCycles = 0;
+        watchdogFailures = 0;
+        lastHealthyAt = new Date().toISOString();
+        setTimeout(() => { if (sessions.operations.connected) replacedRetries = 0; }, 600000);
         sessions.operations.status = 'connected';
         sessions.operations.connected = true;
         sessions.operations.qr = null;
@@ -529,7 +573,8 @@ app.get('/qr-status', (req, res) => {
     connected: sessions.operations.connected,
     user: sessions.operations.user,
     qr: sessions.operations.qr,
-    status: sessions.operations.status
+    status: sessions.operations.status,
+    last_healthy_at: lastHealthyAt
   });
 });
 
