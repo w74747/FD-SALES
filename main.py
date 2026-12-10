@@ -51,6 +51,7 @@ from psycopg2.extras import RealDictCursor
 import pyotp
 import qrcode
 import httpx
+import time
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("SalesCRM")
@@ -2755,10 +2756,49 @@ async def ai_self_test():
     return res
 
 
+_wa_unreachable_since = None
+
+
+async def supervise_whatsapp_service():
+    """
+    مراقب خدمة واتساب: الخادم (Python) يبقى يعمل حتى لو توقفت خدمة واتساب (Node) أو تجمّدت،
+    فيظهر النظام سليماً بينما لا تصل الطلبات. نعيد تشغيلها إذا خرجت، أو إذا لم تستجب 3 دقائق متتالية.
+    """
+    global whatsapp_process, _wa_unreachable_since
+    if not os.path.exists("whatsapp_service.js") or os.getenv("WA_SUPERVISOR", "on") == "off":
+        return
+    if whatsapp_process is None or whatsapp_process.poll() is not None:
+        code = None if whatsapp_process is None else whatsapp_process.returncode
+        logger.error(f"WhatsApp service is not running (exit code {code}). Restarting it.")
+        _wa_unreachable_since = None
+        start_whatsapp_service()
+        return
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            await client.get("http://127.0.0.1:3001/qr-status")
+        _wa_unreachable_since = None
+    except Exception:
+        now = time.time()
+        _wa_unreachable_since = _wa_unreachable_since or now
+        if now - _wa_unreachable_since >= 180:
+            logger.error("WhatsApp service not responding for 3 minutes. Restarting it.")
+            try:
+                whatsapp_process.kill()
+                whatsapp_process.wait(timeout=10)
+            except Exception:
+                pass
+            _wa_unreachable_since = None
+            start_whatsapp_service()
+
+
 async def order_scheduler_loop():
     """كل دقيقة: إرسال تذكيرات الطلب المستحقة وإنهاء طلبات التأكيد القديمة"""
     await asyncio.sleep(20)
     while True:
+        try:
+            await supervise_whatsapp_service()
+        except Exception as e:
+            logger.error(f"WhatsApp supervisor error: {e}")
         try:
             conn = get_db_connection()
             if conn:

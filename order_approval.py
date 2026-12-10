@@ -162,6 +162,21 @@ def _open_submissions(cur) -> list:
     return [dict(r) for r in cur.fetchall()]
 
 
+def _submission_by_erp(cur, erp: str) -> Optional[dict]:
+    """آخر طلب مسجّل بهذا الرقم من نظام الشركة (في الطلب أو في دفعة الطلب)"""
+    if not erp:
+        return None
+    cur.execute("""
+        SELECT s.*, c.company_name FROM order_submissions s
+        JOIN customer_accounts c ON c.id = s.customer_id
+        JOIN order_batches b ON b.id = s.batch_id
+        WHERE upper(s.erp_order_no) = upper(%s) OR upper(b.erp_order_no) = upper(%s)
+        ORDER BY (s.status IN ('awaiting', 'entered')) DESC, s.id DESC LIMIT 1;
+    """, (erp, erp))
+    row = cur.fetchone()
+    return dict(row) if row else None
+
+
 def _get_submission(cur, sid: int) -> Optional[dict]:
     cur.execute("""
         SELECT s.*, c.company_name FROM order_submissions s JOIN customer_accounts c ON c.id = s.customer_id
@@ -184,6 +199,10 @@ def handle_data_entry_message(conn, msg, logistics_target: str) -> dict:
         if not _is_reply(p):
             return {"status": "DATA_ENTRY_IGNORED", "actions": []}
         sub = _get_submission(cur, int(ref.group(1))) if ref else None
+        if not sub and msg.quoted_text:
+            # الموظف يرد على رسالته السابقة التي فيها رقم الطلب (مثلاً «BKLSO-202602343») بكلمة «معتمد»:
+            # نربط الرد بالطلب عبر رقم النظام المسجّل
+            sub = _submission_by_erp(cur, _parse(msg.quoted_text)["erp"])
         if not sub:
             open_subs = _open_submissions(cur)
             if len(open_subs) == 1 and not msg.quoted_text:
