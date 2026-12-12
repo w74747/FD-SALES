@@ -54,6 +54,8 @@ import httpx
 import time
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+# طلبات httpx الداخلية (فحص الواتساب كل دقيقة) كانت تملأ السجلات وتُخفي الأحداث المهمة
+logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger("SalesCRM")
 
 DATABASE_URL = os.getenv("DATABASE_URL") or os.getenv("DATABASE_PUBLIC_URL") or os.getenv("POSTGRES_URL") or ""
@@ -2757,6 +2759,46 @@ async def ai_self_test():
 
 
 _wa_unreachable_since = None
+_wa_down_since = None
+WA_OUTAGE_ALERT_MINUTES = int(os.getenv("WA_OUTAGE_ALERT_MINUTES", "10"))
+
+
+async def _alert_after_whatsapp_outage(connected: bool):
+    """
+    انقطاع الواتساب لا يمكن التنبيه عنه عبر الواتساب نفسه، لذلك عند عودة الاتصال بعد انقطاع طويل
+    نرسل لمسؤول النظام مدة الانقطاع، لأن رسائل العملاء خلالها قد لا تكون عولجت.
+    """
+    global _wa_down_since
+    now = datetime.utcnow()
+    if not connected:
+        _wa_down_since = _wa_down_since or now
+        return
+    if not _wa_down_since:
+        return
+    started, _wa_down_since = _wa_down_since, None
+    minutes = int((now - started).total_seconds() // 60)
+    if minutes < WA_OUTAGE_ALERT_MINUTES:
+        return
+    conn = get_db_connection()
+    if not conn:
+        return
+    try:
+        with conn.cursor() as cur:
+            admin = re.sub(r"[^0-9]", "", order_engine.get_setting(cur, "admin_alert_phone") or "")
+            lang = order_engine.admin_language(cur)
+    finally:
+        conn.close()
+    if not admin:
+        return
+    offset = timedelta(hours=float(os.getenv("BUSINESS_UTC_OFFSET", "4")))
+    frm, to = (started + offset).strftime("%d/%m %H:%M"), (now + offset).strftime("%d/%m %H:%M")
+    dur = f"{minutes // 60}h {minutes % 60}m" if minutes >= 60 else f"{minutes}m"
+    text = (f"*WhatsApp was disconnected* from {frm} to {to} ({dur}).\n"
+            f"Customer messages sent during this time may not have been processed. Please check the groups."
+            if lang == "en" else
+            f"*انقطع اتصال الواتساب* من {frm} إلى {to} ({dur}).\n"
+            f"رسائل العملاء خلال هذه المدة قد لا تكون عولجت. يرجى مراجعة المجموعات.")
+    await send_whatsapp_direct(admin, text)
 
 
 async def supervise_whatsapp_service():
@@ -2775,8 +2817,9 @@ async def supervise_whatsapp_service():
         return
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            await client.get("http://127.0.0.1:3001/qr-status")
+            status = (await client.get("http://127.0.0.1:3001/qr-status")).json()
         _wa_unreachable_since = None
+        await _alert_after_whatsapp_outage(bool(status.get("connected")))
     except Exception:
         now = time.time()
         _wa_unreachable_since = _wa_unreachable_since or now
@@ -2835,6 +2878,12 @@ async def handle_whatsapp_webhook(msg: IncomingWhatsAppMessage):
         return {"status": "ERROR"}
 
     try:
+        with conn.cursor() as cur:
+            fresh = order_engine.first_delivery(cur, chat_id, msg.message_id or "", msg.event_type, msg.message_text or "")
+        conn.commit()
+        if not fresh:
+            logger.info(f"Duplicate WhatsApp delivery ignored: {chat_id} {msg.message_id}")
+            return {"status": "DUPLICATE_IGNORED", "actions": []}
         text = msg.message_text.strip()
         channel_name = "محادثة مباشرة"
         reply_text = None

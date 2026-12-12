@@ -84,6 +84,11 @@ SCHEMA = [
         UNIQUE (chat_id, message_id)
     );""",
     "CREATE INDEX IF NOT EXISTS idx_group_messages_chat_time ON group_messages (chat_id, created_at DESC);",
+    # منع معالجة نفس رسالة الواتساب مرتين (واتساب يعيد إرسال بعض الرسائل بعد إعادة الاتصال)
+    """CREATE TABLE IF NOT EXISTS webhook_seen (
+        seen_key VARCHAR(300) PRIMARY KEY,
+        created_at TIMESTAMP DEFAULT NOW()
+    );""",
     """CREATE TABLE IF NOT EXISTS customer_order_profiles (
         customer_id INTEGER PRIMARY KEY REFERENCES customer_accounts(id) ON DELETE CASCADE,
         product_aliases TEXT DEFAULT '',
@@ -1544,3 +1549,17 @@ def expire_old_pending(cur):
         WHERE status = 'pending' AND created_at < NOW() - (%s || ' hours')::interval;
     """, (str(PENDING_TTL_HOURS),))
     cur.execute("DELETE FROM group_messages WHERE created_at < NOW() - INTERVAL '30 days';")
+    cur.execute("DELETE FROM webhook_seen WHERE created_at < NOW() - INTERVAL '7 days';")
+
+
+def first_delivery(cur, chat_id: str, message_id: str, event_type: str, text: str) -> bool:
+    """
+    هل هذه أول مرة تصل فيها هذه الرسالة؟ واتساب قد يعيد تسليم الرسالة نفسها (بعد انقطاع أو إعادة ربط)،
+    ومعالجتها مرتين تعني استدعاء الذكاء الاصطناعي مرتين، وقد تُضاعف كمية طلب «إضافة».
+    """
+    if not message_id:
+        return True
+    digest = hashlib.md5((text or "").encode("utf-8")).hexdigest()[:12]
+    cur.execute("INSERT INTO webhook_seen (seen_key) VALUES (%s) ON CONFLICT DO NOTHING RETURNING seen_key;",
+                (f"{chat_id}|{message_id}|{event_type}|{digest}"[:300],))
+    return cur.fetchone() is not None

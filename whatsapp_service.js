@@ -96,6 +96,7 @@ let qrTimeoutCycles = 0;
 let reconnectAttempts = 0;
 let consecutiveDisconnects = 0;
 let replacedRetries = 0;
+const MAX_MESSAGE_AGE_SEC = Number(process.env.WA_MAX_MESSAGE_AGE_HOURS || 6) * 3600;
 let badSessionRetries = 0;
 let lastHealthyAt = null;      // آخر مرة ردّ فيها خادم واتساب على فحص الاتصال
 let watchdogFailures = 0;
@@ -413,13 +414,23 @@ async function startOperationsWhatsApp() {
     sock.ev.on('messages.upsert', async (m) => {
       if (!m.messages || m.messages.length === 0) return;
       // معالجة كل الرسائل في الدفعة (كان يُعالج الأول فقط فتضيع طلبيات تصل معاً)
+      const nowSec = Date.now() / 1000;
+      let skippedOld = 0;
       for (const msg of m.messages) {
+        // بعد إعادة ربط الجهاز يرسل واتساب رسائل قديمة من المحادثات (مزامنة السجل).
+        // معالجتها تعني طلبيات قديمة تُرسل من جديد لإدخال البيانات واستهلاكاً كبيراً للذكاء الاصطناعي،
+        // لذلك نتجاهل ما هو أقدم من WA_MAX_MESSAGE_AGE_HOURS (افتراضياً 6 ساعات)، وما هو أقدم من 10 دقائق
+        // إذا وصل كمزامنة سجل (append) وليس كرسالة جديدة.
+        const ts = Number(msg.messageTimestamp || 0);
+        const age = ts ? nowSec - ts : 0;
+        if (ts && (age > MAX_MESSAGE_AGE_SEC || (m.type === 'append' && age > 600))) { skippedOld++; continue; }
         try {
           await processIncomingMessage(sock, msg);
         } catch (e) {
           console.error('[Operations WA] Message processing error:', e.message);
         }
       }
+      if (skippedOld) console.log(`[Operations WA] Skipped ${skippedOld} old/synced message(s) (type=${m.type}).`);
     });
 
   } catch (err) {

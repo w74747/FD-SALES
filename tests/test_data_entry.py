@@ -240,6 +240,13 @@ with TestClient(m.app) as c:
     check("auto language: English group detected", oe.recent_customer_language(cur, G2) == "en")
     conn.close()
 
+    # واتساب يعيد تسليم نفس الرسالة أحياناً: تُعالج مرة واحدة فقط
+    r1 = wh(c, G2, "ND", "thanks a lot", "DUP1")
+    r2 = wh(c, G2, "ND", "thanks a lot", "DUP1")
+    check("same WhatsApp message delivered twice is processed once", r1["status"] != "DUPLICATE_IGNORED" and r2["status"] == "DUPLICATE_IGNORED")
+    r3 = wh(c, G2, "ND", "thanks a lot!!", "DUP1", event_type="MESSAGE_EDITED")
+    check("an edit of that message is still processed", r3["status"] != "DUPLICATE_IGNORED")
+
 import order_approval as oa
 for raw, want in [("BKLSO - 202602343 معتمد", "BKLSO-202602343"), ("bklso 202602343", "BKLSO-202602343"),
                   ("202602343", "202602343"), ("Approved BKLSO - 202602343 16/11/2026", "BKLSO-202602343")]:
